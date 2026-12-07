@@ -1,0 +1,27 @@
+/* Grundschrift 18 px: alle Mantine-Größen sind in rem und wachsen mit. */
+:root {
+  font-size: 112.5%;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+/* Beim Drucken des Wiederherstellungscodes nur die Druckseite zeigen. */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .nur-drucken,
+  .nur-drucken * {
+    visibility: visible;
+  }
+  .nur-drucken {
+    position: absolute;
+    inset: 0;
+    padding: 2cm;
+  }
+}

@@ -1,0 +1,332 @@
+//! Tauri-Befehle: die einzige Schnittstelle zwischen Oberfläche und Datenbank.
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use rusqlite::Connection;
+use serde::Serialize;
+use serde_json::{Map, Value as JsonValue};
+use tauri::State;
+
+use crate::crypto::{self, DbKey, Schluesseldatei};
+use crate::db::{self, Befehl, Ergebnis, Sicherung, DB_DATEI, SCHLUESSEL_DATEI, SICHERUNGS_ORDNER};
+
+pub struct Sitzung {
+    pub conn: Connection,
+}
+
+pub struct AppZustand {
+    pub daten_ordner: PathBuf,
+    pub sitzung: Mutex<Option<Sitzung>>,
+    /// Hält Einrichten, Anmelden und Schlüsseländerungen gegenseitig aus. Ohne diese Sperre
+    /// könnten zwei gleichzeitige `einrichten`-Aufrufe (doppeltes Enter) die Schlüsseldatei
+    /// mit einem Schlüssel überschreiben, der nicht zur Datenbank passt.
+    vorgang: Mutex<()>,
+    /// Letzte nicht-blockierende Warnung, z. B. eine fehlgeschlagene automatische Sicherung.
+    warnung: Mutex<Option<String>>,
+}
+
+fn sperre<T>(m: &Mutex<T>) -> Result<std::sync::MutexGuard<'_, T>, String> {
+    m.lock().map_err(|_| "Interne Sperre defekt. Bitte das Programm neu starten.".to_string())
+}
+
+impl AppZustand {
+    pub fn neu() -> Result<Self, String> {
+        Ok(Self {
+            daten_ordner: db::daten_ordner().map_err(|e| e.to_string())?,
+            sitzung: Mutex::new(None),
+            vorgang: Mutex::new(()),
+            warnung: Mutex::new(None),
+        })
+    }
+
+    fn schluessel_pfad(&self) -> PathBuf {
+        self.daten_ordner.join(SCHLUESSEL_DATEI)
+    }
+
+    fn schluessel_alt_pfad(&self) -> PathBuf {
+        self.daten_ordner.join("schluessel.json.alt")
+    }
+
+    fn schluessel_sicherung_pfad(&self) -> PathBuf {
+        self.daten_ordner.join(SICHERUNGS_ORDNER).join(SCHLUESSEL_DATEI)
+    }
+
+    fn db_pfad(&self) -> PathBuf {
+        self.daten_ordner.join(DB_DATEI)
+    }
+
+    /// Orte, an denen eine Schlüsseldatei liegen kann, in der Reihenfolge, in der sie gelesen werden.
+    fn schluessel_orte(&self) -> [PathBuf; 3] {
+        [self.schluessel_pfad(), self.schluessel_alt_pfad(), self.schluessel_sicherung_pfad()]
+    }
+
+    fn schluessel_vorhanden(&self) -> bool {
+        self.schluessel_orte().iter().any(|p| p.exists())
+    }
+
+    /// Liest die erste lesbare Schlüsseldatei: die aktuelle, sonst die vorherige, sonst die
+    /// Kopie in den Sicherungen (z. B. nach einem Stromausfall beim Schreiben).
+    fn schluessel_lesen(&self) -> Result<Schluesseldatei, String> {
+        let mut letzter_fehler = String::from("Keine Schlüsseldatei gefunden.");
+        for pfad in self.schluessel_orte() {
+            match std::fs::read_to_string(&pfad) {
+                Ok(text) => match serde_json::from_str(&text) {
+                    Ok(datei) => return Ok(datei),
+                    Err(e) => letzter_fehler = format!("{} beschädigt: {e}", pfad.display()),
+                },
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => letzter_fehler = format!("{} nicht lesbar: {e}", pfad.display()),
+            }
+        }
+        Err(letzter_fehler)
+    }
+
+    /// Erste Schlüsseldatei: nur anlegen, nie überschreiben.
+    fn schluessel_neu_schreiben(&self, datei: &Schluesseldatei) -> Result<(), String> {
+        let json = serde_json::to_string_pretty(datei).map_err(|e| e.to_string())?;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(self.schluessel_pfad())
+            .map_err(|e| format!("Schlüsseldatei nicht anlegbar: {e}"))?;
+        f.write_all(json.as_bytes()).map_err(|e| e.to_string())?;
+        f.sync_all().map_err(|e| e.to_string())
+    }
+
+    /// Ersetzt die Schlüsseldatei sicher: neue Datei vollständig auf die Platte schreiben,
+    /// die bisherige als `.alt` behalten, dann umbenennen. Die Kopie in den Sicherungen
+    /// wird mit aktualisiert, damit dort kein altes Passwort gültig bleibt.
+    fn schluessel_ersetzen(&self, datei: &Schluesseldatei) -> Result<(), String> {
+        let json = serde_json::to_string_pretty(datei).map_err(|e| e.to_string())?;
+        let tmp = self.daten_ordner.join("schluessel.json.neu");
+        {
+            let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+            f.write_all(json.as_bytes()).map_err(|e| e.to_string())?;
+            f.sync_all().map_err(|e| e.to_string())?;
+        }
+        if self.schluessel_pfad().exists() {
+            std::fs::copy(self.schluessel_pfad(), self.schluessel_alt_pfad()).map_err(|e| e.to_string())?;
+        }
+        std::fs::rename(&tmp, self.schluessel_pfad()).map_err(|e| e.to_string())?;
+        let vor_updates = self.daten_ordner.join(SICHERUNGS_ORDNER).join(db::VOR_UPDATE_ORDNER).join(SCHLUESSEL_DATEI);
+        for kopie in [self.schluessel_sicherung_pfad(), vor_updates] {
+            if kopie.exists() {
+                std::fs::copy(self.schluessel_pfad(), &kopie).map_err(|e| e.to_string())?;
+            }
+        }
+        // Die `.alt`-Datei enthält noch das alte Passwort. Sie wird nur für den Moment des
+        // Umbenennens gebraucht und danach entfernt.
+        let _ = std::fs::remove_file(self.schluessel_alt_pfad());
+        Ok(())
+    }
+
+    fn warnen(&self, text: String) {
+        eprintln!("{text}");
+        if let Ok(mut w) = self.warnung.lock() {
+            *w = Some(text);
+        }
+    }
+
+    /// Migriert und sichert eine geöffnete Datenbank und macht sie zur aktiven Sitzung.
+    fn sitzung_starten(&self, mut conn: Connection) -> Result<(), String> {
+        let version = db::schemaversion(&conn).map_err(|e| e.to_string())?;
+        if version > 0 && version < db::ziel_schemaversion() {
+            // Diese Sicherung ist Pflicht: ohne sie keine Migration.
+            db::sichern_vor_migration(&conn, &self.daten_ordner, version)
+                .map_err(|e| format!("Sicherung vor dem Update fehlgeschlagen, es wurde nichts geändert: {e}"))?;
+        }
+        db::migrieren(&mut conn).map_err(|e| e.to_string())?;
+        // Die tägliche Sicherung darf scheitern (Platte voll, Datei gesperrt), ohne den Nutzer auszusperren.
+        if let Err(e) = db::sichern_falls_faellig(&conn, &self.daten_ordner) {
+            self.warnen(format!("Die automatische Sicherung ist fehlgeschlagen: {e}"));
+        }
+        *sperre(&self.sitzung)? = Some(Sitzung { conn });
+        Ok(())
+    }
+
+    fn anmelden(&self, key: DbKey) -> Result<(), String> {
+        let conn = db::oeffnen(&self.db_pfad(), &key).map_err(|e| e.to_string())?;
+        self.sitzung_starten(conn)
+    }
+
+    fn ist_entsperrt(&self) -> Result<bool, String> {
+        Ok(sperre(&self.sitzung)?.is_some())
+    }
+
+    fn mit_sitzung<T>(&self, f: impl FnOnce(&mut Sitzung) -> Result<T, String>) -> Result<T, String> {
+        let mut guard = sperre(&self.sitzung)?;
+        let sitzung = guard.as_mut().ok_or("Die Datenbank ist gesperrt. Bitte zuerst anmelden.")?;
+        f(sitzung)
+    }
+
+    /// Prüft vor dem Einrichten, ob im Daten-Ordner geschrieben werden darf
+    /// (z. B. nicht unter `C:\Program Files`).
+    fn ordner_beschreibbar(&self) -> Result<(), String> {
+        let hinweis = |e: std::io::Error| {
+            format!(
+                "Im Ordner {} kann nicht gespeichert werden ({e}). Bitte Vermögensblick.exe in einen eigenen Ordner unter Dokumente legen.",
+                self.daten_ordner.display()
+            )
+        };
+        std::fs::create_dir_all(&self.daten_ordner).map_err(hinweis)?;
+        let probe = self.daten_ordner.join(".schreibprobe");
+        std::fs::write(&probe, b"ok").map_err(hinweis)?;
+        let _ = std::fs::remove_file(probe);
+        Ok(())
+    }
+}
+
+#[derive(Serialize)]
+pub struct Status {
+    /// `neu` | `gesperrt` | `entsperrt` | `schluessel_fehlt` | `daten_fehlen`
+    zustand: &'static str,
+    daten_ordner: String,
+    warnung: Option<String>,
+}
+
+#[tauri::command]
+pub fn status(zustand: State<'_, AppZustand>) -> Result<Status, String> {
+    let schluessel = zustand.schluessel_vorhanden();
+    let daten = zustand.db_pfad().exists();
+    let z = if zustand.ist_entsperrt()? {
+        "entsperrt"
+    } else {
+        match (schluessel, daten) {
+            (false, false) => "neu",
+            (true, true) => "gesperrt",
+            (false, true) => "schluessel_fehlt",
+            (true, false) => "daten_fehlen",
+        }
+    };
+    Ok(Status {
+        zustand: z,
+        daten_ordner: zustand.daten_ordner.display().to_string(),
+        warnung: sperre(&zustand.warnung)?.take(),
+    })
+}
+
+/// Erster Start: Passwort festlegen. Gibt den Wiederherstellungscode zurück.
+#[tauri::command]
+pub async fn einrichten(zustand: State<'_, AppZustand>, passwort: String) -> Result<String, String> {
+    if passwort.chars().count() < 6 {
+        return Err("Das Passwort muss mindestens 6 Zeichen haben.".into());
+    }
+    let _v = sperre(&zustand.vorgang)?;
+    // Unter der Sperre prüfen: ein zweiter Aufruf sieht die Dateien des ersten.
+    if zustand.schluessel_vorhanden() || zustand.db_pfad().exists() {
+        return Err("Es sind bereits Daten vorhanden. Bitte mit dem Passwort anmelden.".into());
+    }
+    zustand.ordner_beschreibbar()?;
+    let e = crypto::einrichten(&passwort).map_err(|e| e.to_string())?;
+    zustand.schluessel_neu_schreiben(&e.datei)?;
+    let ergebnis = db::anlegen(&zustand.db_pfad(), &e.db_key)
+        .map_err(|e| e.to_string())
+        .and_then(|conn| zustand.sitzung_starten(conn));
+    if let Err(fehler) = ergebnis {
+        // Halb eingerichtet ist schlimmer als gar nicht: alles zurück auf Anfang.
+        *sperre(&zustand.sitzung)? = None;
+        let _ = std::fs::remove_file(zustand.db_pfad());
+        let _ = std::fs::remove_file(zustand.schluessel_pfad());
+        let _ = std::fs::remove_dir_all(zustand.daten_ordner.join(SICHERUNGS_ORDNER));
+        return Err(format!("Einrichten fehlgeschlagen, bitte erneut versuchen: {fehler}"));
+    }
+    Ok(e.wiederherstellungscode)
+}
+
+#[tauri::command]
+pub async fn entsperren(zustand: State<'_, AppZustand>, passwort: String) -> Result<(), String> {
+    let _v = sperre(&zustand.vorgang)?;
+    if zustand.ist_entsperrt()? {
+        return Ok(());
+    }
+    let datei = zustand.schluessel_lesen()?;
+    let key = crypto::mit_passwort(&datei, &passwort).map_err(|e| e.to_string())?;
+    zustand.anmelden(key)
+}
+
+/// Passwort vergessen: mit dem Wiederherstellungscode anmelden und ein neues Passwort setzen.
+#[tauri::command]
+pub async fn mit_code_entsperren(
+    zustand: State<'_, AppZustand>,
+    code: String,
+    neues_passwort: String,
+) -> Result<(), String> {
+    if neues_passwort.chars().count() < 6 {
+        return Err("Das neue Passwort muss mindestens 6 Zeichen haben.".into());
+    }
+    let _v = sperre(&zustand.vorgang)?;
+    let mut datei = zustand.schluessel_lesen()?;
+    let key = crypto::mit_code(&datei, &code).map_err(|e| e.to_string())?;
+    // Erst prüfen, dass die Datenbank mit diesem Schlüssel aufgeht, dann das Passwort ändern.
+    let conn = db::oeffnen(&zustand.db_pfad(), &key).map_err(|e| e.to_string())?;
+    crypto::passwort_setzen(&mut datei, &key, &neues_passwort).map_err(|e| e.to_string())?;
+    zustand.schluessel_ersetzen(&datei)?;
+    if zustand.ist_entsperrt()? {
+        return Ok(());
+    }
+    zustand.sitzung_starten(conn)
+}
+
+#[tauri::command]
+pub async fn passwort_aendern(
+    zustand: State<'_, AppZustand>,
+    altes: String,
+    neues: String,
+) -> Result<(), String> {
+    if neues.chars().count() < 6 {
+        return Err("Das neue Passwort muss mindestens 6 Zeichen haben.".into());
+    }
+    let _v = sperre(&zustand.vorgang)?;
+    let mut datei = zustand.schluessel_lesen()?;
+    let key = crypto::mit_passwort(&datei, &altes).map_err(|e| e.to_string())?;
+    crypto::passwort_setzen(&mut datei, &key, &neues).map_err(|e| e.to_string())?;
+    zustand.schluessel_ersetzen(&datei)
+}
+
+/// Neuer Wiederherstellungscode (z. B. wenn der alte nie ausgedruckt wurde). Der alte wird ungültig.
+#[tauri::command]
+pub async fn neuer_wiederherstellungscode(zustand: State<'_, AppZustand>, passwort: String) -> Result<String, String> {
+    let _v = sperre(&zustand.vorgang)?;
+    let mut datei = zustand.schluessel_lesen()?;
+    let key = crypto::mit_passwort(&datei, &passwort).map_err(|e| e.to_string())?;
+    let code = crypto::code_erneuern(&mut datei, &key).map_err(|e| e.to_string())?;
+    zustand.schluessel_ersetzen(&datei)?;
+    Ok(code)
+}
+
+// Die folgenden Befehle laufen nicht auf dem Haupt-Thread (`async`), damit z. B. eine
+// Sicherung die Oberfläche nicht einfriert.
+
+#[tauri::command(async)]
+pub fn abfrage(zustand: State<'_, AppZustand>, befehl: Befehl) -> Result<Vec<Map<String, JsonValue>>, String> {
+    zustand.mit_sitzung(|s| db::abfrage(&s.conn, &befehl).map_err(|e| e.to_string()))
+}
+
+#[tauri::command(async)]
+pub fn ausfuehren(zustand: State<'_, AppZustand>, befehle: Vec<Befehl>) -> Result<Vec<Ergebnis>, String> {
+    zustand.mit_sitzung(|s| db::ausfuehren(&mut s.conn, &befehle).map_err(|e| e.to_string()))
+}
+
+#[tauri::command(async)]
+pub fn sichern(zustand: State<'_, AppZustand>) -> Result<Sicherung, String> {
+    let ordner = zustand.daten_ordner.join(SICHERUNGS_ORDNER);
+    zustand.mit_sitzung(|s| {
+        let sicherung = db::sichern(&s.conn, &zustand.daten_ordner, &ordner).map_err(|e| e.to_string())?;
+        // Aufräumen darf scheitern, die Sicherung ist trotzdem gültig.
+        let _ = db::aufraeumen(&ordner);
+        Ok(sicherung)
+    })
+}
+
+#[tauri::command(async)]
+pub fn sicherungen(zustand: State<'_, AppZustand>) -> Result<Vec<Sicherung>, String> {
+    db::sicherungen_auflisten(&zustand.daten_ordner.join(SICHERUNGS_ORDNER)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn sperren(zustand: State<'_, AppZustand>) -> Result<(), String> {
+    *sperre(&zustand.sitzung)? = None;
+    Ok(())
+}
