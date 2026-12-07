@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Quelle des Programmsymbols. Neu erzeugen: npx tauri icon app-icon.svg -->
+  <defs>
+    <linearGradient id="hintergrund" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1F6A93"/>
+      <stop offset="1" stop-color="#0F3B5C"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F7C95C"/>
+      <stop offset="1" stop-color="#E5A73A"/>
+    </linearGradient>
+  </defs>
+  <rect x="48" y="48" width="928" height="928" rx="208" fill="url(#hintergrund)"/>
+  <rect x="187" y="520" width="170" height="260" rx="28" fill="#FFFFFF" fill-opacity="0.75"/>
+  <rect x="427" y="380" width="170" height="400" rx="28" fill="#FFFFFF" fill-opacity="0.92"/>
+  <rect x="667" y="240" width="170" height="540" rx="28" fill="url(#gold)"/>
+</svg>
