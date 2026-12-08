@@ -9,10 +9,10 @@ export const FACHWOERTER = {
   anteil: "Der Anteil sagt, wie viel Prozent deines Vermögens auf diese Anlage oder Gruppe entfällt.",
   rendite: "Die Rendite sagt in Prozent, wie viel deine Anlage gebracht hat, gemessen an dem, was du dafür bezahlt hast.",
   gesamtrendite:
-    "Die Gesamtrendite zählt alles zusammen: Wertänderung, Gewinne aus Verkäufen und erhaltene Zinsen oder Dividenden, geteilt durch das, was du bezahlt hast.",
+    "Die Gesamtrendite zählt alles zusammen: Wertänderung, Gewinne aus Verkäufen und erhaltene Zinsen oder Dividenden, geteilt durch deinen Einstand.",
   nettovermoegen: "Das Nettovermögen ist alles, was du besitzt, minus deiner Schulden.",
   einlagensicherung:
-    "Die Einlagensicherung schützt dein Guthaben bei einer Bank bis 100.000 € pro Person, falls die Bank pleitegeht.",
+    "Die Einlagensicherung schützt dein Guthaben bei einer Bank bis 100.000 € pro Person und Bank, falls die Bank pleitegeht.",
   rebalancing:
     "Rebalancing heißt: Wenn ein Topf zu groß oder zu klein geworden ist, zeigt das Programm, wie viel du umschichten könntest, damit die Aufteilung wieder stimmt.",
   zielquote: "Die Zielquote ist der Anteil, den ein Topf an deinem Vermögen haben soll, z. B. 60 %.",
