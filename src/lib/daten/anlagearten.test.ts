@@ -196,6 +196,17 @@ describe("Feldwerte beim Verschieben (KAN-294)", () => {
     expect(ohneGegenstueck.map((f) => f.id)).toEqual([3]);
   });
 
+  it("ein Schlüssel-Treffer geht einem Namens-Treffer vor, auch wenn das Namensfeld vorne steht", () => {
+    const { paare } = a.feldZuordnung(
+      [
+        { id: 1, name: "TER", schluessel: null, feldart: "prozent" },
+        { id: 2, name: "Kosten", schluessel: "ter", feldart: "prozent" },
+      ],
+      [{ id: 11, name: "TER", schluessel: "ter", feldart: "prozent" }],
+    );
+    expect(paare).toEqual([{ von: 2, nach: 11 }]);
+  });
+
   it("hängt die Werte der verschobenen Anlagen um; ein schon vorhandener Wert im Zielfeld bleibt", async () => {
     abfrage
       .mockResolvedValueOnce([{ id: 30, typ_id: 4 }, { id: 31, typ_id: 4 }])

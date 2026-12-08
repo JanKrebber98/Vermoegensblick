@@ -236,19 +236,25 @@ type FeldKurz = Pick<FeldDefinition, "id" | "name" | "schluessel" | "feldart">;
  */
 export function feldZuordnung(quelle: readonly FeldKurz[], ziel: readonly FeldKurz[]) {
   const gleich = (a: string, b: string) => a.trim().toLocaleLowerCase("de") === b.trim().toLocaleLowerCase("de");
-  const paare: { von: number; nach: number }[] = [];
-  const ohneGegenstueck: FeldKurz[] = [];
+  const nach = new Map<number, number>();
   const vergeben = new Set<number>();
-  for (const f of quelle) {
-    const z =
-      ziel.find((x) => !vergeben.has(x.id) && x.feldart === f.feldart && f.schluessel !== null && x.schluessel === f.schluessel) ??
-      ziel.find((x) => !vergeben.has(x.id) && x.feldart === f.feldart && gleich(x.name, f.name));
-    if (z) {
-      vergeben.add(z.id);
-      paare.push({ von: f.id, nach: z.id });
-    } else ohneGegenstueck.push(f);
-  }
-  return { paare, ohneGegenstueck };
+  // Erst alle Schlüssel-Treffer, dann die Namen: ein Namens-Treffer nimmt keinem Schlüssel-Treffer das Feld weg.
+  const runde = (passt: (f: FeldKurz, x: FeldKurz) => boolean) => {
+    for (const f of quelle) {
+      if (nach.has(f.id)) continue;
+      const z = ziel.find((x) => !vergeben.has(x.id) && x.feldart === f.feldart && passt(f, x));
+      if (z) {
+        vergeben.add(z.id);
+        nach.set(f.id, z.id);
+      }
+    }
+  };
+  runde((f, x) => f.schluessel !== null && x.schluessel === f.schluessel);
+  runde((f, x) => gleich(x.name, f.name));
+  return {
+    paare: quelle.filter((f) => nach.has(f.id)).map((f) => ({ von: f.id, nach: nach.get(f.id)! })),
+    ohneGegenstueck: quelle.filter((f) => !nach.has(f.id)),
+  };
 }
 
 /**
