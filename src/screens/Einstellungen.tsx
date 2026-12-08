@@ -37,8 +37,7 @@ function Anlagearten() {
 
   return (
     <Paper withBorder p="lg">
-      <Title order={3} mb="xs">Anlagearten</Title>
-      <Text c="dimmed" mb="md">Hinzufügen, Bearbeiten und Entfernen kommt in Phase 2.</Text>
+      <Text c="dimmed" mb="md">Hinzufügen, Bearbeiten und Entfernen kommt mit einer der nächsten Versionen.</Text>
       {fehler && <Alert color="red">{fehler}</Alert>}
       <Table fz="md">
         <Table.Thead>
@@ -88,13 +87,13 @@ function Sicherungen() {
   return (
     <Paper withBorder p="lg">
       <Group justify="space-between" mb="md">
-        <Title order={3}>Sicherungen</Title>
+        <Title order={3}>Gespeicherte Sicherungen</Title>
         <Button loading={laeuft} onClick={jetzt}>Jetzt sichern</Button>
       </Group>
       {meldung && <Alert color={meldung.farbe} mb="md">{meldung.text}</Alert>}
       <Text c="dimmed" mb="sm">
         Das Programm sichert sich beim Start selbst, wenn die letzte Sicherung älter als 20 Stunden ist.
-        Wiederherstellen und USB-Sicherung kommen in Phase 4.
+        Wiederherstellen und Sichern auf einen USB-Stick kommen mit einer der nächsten Versionen.
       </Text>
       <Table fz="md">
         <Table.Tbody>
@@ -196,14 +195,28 @@ function CodeErneuern({ fertig }: { fertig: () => void }) {
   );
 }
 
-export function Einstellungen({ codeGeaendert }: { codeGeaendert: () => void }) {
+/** Unterseiten der Einstellungen; nur was schon umgesetzt ist (Konten, Profile, Zielquoten,
+ * Freistellungsaufträge folgen mit ihren Stories). */
+export const EINSTELLUNGS_SEITEN = [
+  { id: "anlagearten", name: "Anlagearten" },
+  { id: "sicherung", name: "Sicherung" },
+  { id: "passwort", name: "Passwort und Code" },
+] as const;
+export type EinstellungsSeite = (typeof EINSTELLUNGS_SEITEN)[number]["id"];
+
+export function Einstellungen({ seite, codeGeaendert }: { seite: EinstellungsSeite; codeGeaendert: () => void }) {
+  const name = EINSTELLUNGS_SEITEN.find((s) => s.id === seite)?.name;
   return (
     <Stack maw={900}>
-      <Title order={2}>Einstellungen</Title>
-      <Anlagearten />
-      <Sicherungen />
-      <PasswortAendern />
-      <CodeErneuern fertig={codeGeaendert} />
+      <Title order={2}>Einstellungen › {name}</Title>
+      {seite === "anlagearten" && <Anlagearten />}
+      {seite === "sicherung" && <Sicherungen />}
+      {seite === "passwort" && (
+        <>
+          <PasswortAendern />
+          <CodeErneuern fertig={codeGeaendert} />
+        </>
+      )}
     </Stack>
   );
 }
