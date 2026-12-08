@@ -32,10 +32,14 @@ export function useSchriftgroesse() {
   const [px, setPx] = useState(SCHRIFT_STANDARD);
   // Aktueller Wert auch für die Tasten- und Mausrad-Handler, ohne sie neu zu binden.
   const aktuell = useRef(SCHRIFT_STANDARD);
+  // Hat der Nutzer schon selbst verstellt, darf der (spätere) gespeicherte Wert das nicht überschreiben (KAN-292).
+  const selbstVerstellt = useRef(false);
+  const speicherZeit = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     einstellungLesen(SCHRIFTGROESSE)
       .then((w) => {
+        if (selbstVerstellt.current) return;
         const gelesen = schriftAusText(w);
         aktuell.current = gelesen;
         setPx(gelesen);
@@ -46,12 +50,17 @@ export function useSchriftgroesse() {
 
   const setzen = useCallback((neu: number) => {
     const wert = begrenzen(neu);
+    selbstVerstellt.current = true;
     if (wert === aktuell.current) return;
     aktuell.current = wert;
     setPx(wert);
     anwenden(wert);
-    // Speichern darf scheitern, ohne die Bedienung zu stören: die Größe gilt dann nur bis zum Neustart.
-    einstellungSchreiben(SCHRIFTGROESSE, String(wert)).catch(() => {});
+    // Erst speichern, wenn das Mausrad kurz ruht: nicht bei jeder Raste. Speichern darf scheitern,
+    // ohne die Bedienung zu stören; die Größe gilt dann nur bis zum Neustart.
+    if (speicherZeit.current) clearTimeout(speicherZeit.current);
+    speicherZeit.current = setTimeout(() => {
+      einstellungSchreiben(SCHRIFTGROESSE, String(aktuell.current)).catch(() => {});
+    }, 400);
   }, []);
 
   const groesser = useCallback(() => setzen(aktuell.current + SCHRITT), [setzen]);

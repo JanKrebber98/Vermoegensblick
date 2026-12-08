@@ -4,7 +4,9 @@ const abfrage = vi.fn();
 const ausfuehren = vi.fn();
 vi.mock("../db", () => ({ db: { abfrage: (...a: unknown[]) => abfrage(...a), ausfuehren: (...a: unknown[]) => ausfuehren(...a) } }));
 
-const { aendern, bearbeiten, MAX_RUECKGAENGIG, neuAnlegen, papierkorb, rueckgaengig, verlaufLeeren } = await import("./aenderungen");
+const { aendern, bearbeiten, MAX_RUECKGAENGIG, neuAnlegen, NichtZuruecknehmbar, papierkorb, rueckgaengig, verlaufLeeren } = await import(
+  "./aenderungen"
+);
 const { konten } = await import("./tabellen");
 
 beforeEach(() => {
@@ -50,17 +52,20 @@ describe("Rückgängig", () => {
 
   it("eine Bearbeitung setzt genau die geänderten Felder auf die alten Werte", async () => {
     abfrage.mockResolvedValue([KONTO]);
-    await aendern(await bearbeiten(konten, 4, { name: "Wertpapierdepot", notiz: "neu" }, "Konto umbenannt"));
+    await aendern(bearbeiten(konten, 4, { name: "Wertpapierdepot", notiz: "neu" }, "Konto umbenannt"));
     ausfuehren.mockClear();
     await rueckgaengig();
     expect(ausfuehren).toHaveBeenCalledWith([{ sql: "UPDATE konto SET name = ?, notiz = ? WHERE id = ?", params: ["Depot", null, 4] }]);
   });
 
-  it("scheitert das Zurücknehmen, bleibt die Änderung im Verlauf", async () => {
-    await aendern(papierkorb(konten, 4, true, "Konto entfernt"));
-    ausfuehren.mockRejectedValueOnce(new Error("Datenbank gesperrt"));
-    await expect(rueckgaengig()).rejects.toThrow("Datenbank gesperrt");
-    expect(await rueckgaengig()).toBe("Konto entfernt");
+  it("scheitert das Zurücknehmen, fällt die Änderung heraus und die davor bleibt erreichbar (KAN-292)", async () => {
+    await aendern(papierkorb(konten, 3, true, "erste"));
+    await aendern(papierkorb(konten, 4, true, "zweite"));
+    ausfuehren.mockRejectedValueOnce(new Error("FOREIGN KEY constraint failed"));
+    const fehler = rueckgaengig();
+    await expect(fehler).rejects.toBeInstanceOf(NichtZuruecknehmbar);
+    await expect(fehler).rejects.toThrow("„zweite“ lässt sich nicht mehr zurücknehmen");
+    expect(await rueckgaengig()).toBe("erste");
   });
 
   it("scheitert das Speichern, kommt nichts in den Verlauf", async () => {
@@ -81,6 +86,40 @@ describe("Rückgängig", () => {
     let anzahl = 0;
     while (await rueckgaengig()) anzahl++;
     expect(anzahl).toBe(MAX_RUECKGAENGIG);
+  });
+
+  it("Rückgängig während einer laufenden Änderung wartet und nimmt dann genau diese zurück (KAN-292)", async () => {
+    await aendern(papierkorb(konten, 1, true, "erste"));
+    let fertig!: (v: unknown) => void;
+    ausfuehren.mockImplementationOnce(() => new Promise((res) => (fertig = res)));
+    const laufend = aendern(papierkorb(konten, 2, true, "zweite"));
+    const zurueck = rueckgaengig();
+    await Promise.resolve();
+    fertig([{ aenderungen: 1, letzte_id: 0 }]);
+    await laufend;
+    expect(await zurueck).toBe("zweite");
+  });
+
+  it("Bearbeiten liest die alten Werte erst, wenn die Änderung davor gespeichert ist (KAN-292)", async () => {
+    abfrage.mockResolvedValueOnce([KONTO]).mockResolvedValueOnce([{ ...KONTO, name: "Zwischenname" }]);
+    await Promise.all([
+      aendern(bearbeiten(konten, 4, { name: "Zwischenname" }, "erste")),
+      aendern(bearbeiten(konten, 4, { name: "Endname" }, "zweite")),
+    ]);
+    ausfuehren.mockClear();
+    await rueckgaengig();
+    expect(ausfuehren).toHaveBeenCalledWith([{ sql: "UPDATE konto SET name = ? WHERE id = ?", params: ["Zwischenname", 4] }]);
+  });
+
+  it("eine Änderung, die beim Sperren noch speichert, kommt nicht mehr in den Verlauf (KAN-292)", async () => {
+    let fertig!: (v: unknown) => void;
+    ausfuehren.mockImplementationOnce(() => new Promise((res) => (fertig = res)));
+    const laufend = aendern(papierkorb(konten, 4, true, "Konto entfernt"));
+    await Promise.resolve();
+    verlaufLeeren();
+    fertig([{ aenderungen: 1, letzte_id: 0 }]);
+    await laufend;
+    expect(await rueckgaengig()).toBeNull();
   });
 
   it("nach dem Sperren gibt es nichts mehr zurückzunehmen", async () => {
