@@ -52,7 +52,7 @@ export function Anmelden({ fertig }: { fertig: () => void }) {
             {fehler && <Alert color="red">{fehler}</Alert>}
             {fehlversuche >= 5 && (
               <Alert color="yellow">
-                Passwort vergessen? Mit dem ausgedruckten Wiederherstellungscode können Sie ein neues festlegen.
+                Passwort vergessen? Mit dem ausgedruckten Wiederherstellungscode kannst du ein neues festlegen.
               </Alert>
             )}
             <Button size="lg" loading={laeuft} onClick={los}>
@@ -64,7 +64,7 @@ export function Anmelden({ fertig }: { fertig: () => void }) {
           </>
         ) : (
           <>
-            <Text>Geben Sie den ausgedruckten Wiederherstellungscode ein und legen Sie ein neues Passwort fest.</Text>
+            <Text>Gib den ausgedruckten Wiederherstellungscode ein und lege ein neues Passwort fest.</Text>
             <TextInput size="lg" label="Wiederherstellungscode" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" value={code} onChange={(e) => setCode(e.currentTarget.value)} autoFocus />
             <PasswordInput size="lg" label="Neues Passwort" value={neues} onChange={(e) => setNeues(e.currentTarget.value)} />
             <PasswordInput size="lg" label="Neues Passwort wiederholen" value={neuesWiederholung} onChange={(e) => setNeuesWiederholung(e.currentTarget.value)} onKeyDown={enter} />

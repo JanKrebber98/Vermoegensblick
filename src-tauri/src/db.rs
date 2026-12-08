@@ -31,7 +31,7 @@ const BEHALTEN_MONATLICH: usize = 12;
 pub enum DbFehler {
     #[error("Die Datenbank passt nicht zur Schlüsseldatei oder ist beschädigt.")]
     FalscherSchluessel,
-    #[error("Die Datei mit Ihren Daten fehlt: {0}. Bitte nichts neu einrichten, sondern Jan Bescheid geben. Die Sicherungen liegen im Ordner „Sicherungen“ daneben.")]
+    #[error("Die Datei mit deinen Daten fehlt: {0}. Bitte nichts neu einrichten, sondern Jan Bescheid geben. Die Sicherungen liegen im Ordner „Sicherungen“ daneben.")]
     DateiFehlt(String),
     #[error("Datenbankfehler: {0}")]
     Sql(#[from] rusqlite::Error),
