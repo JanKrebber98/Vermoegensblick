@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Alert, AppShell, Button, Group, NavLink, Stack, Text, Title } from "@mantine/core";
+import { Alert, AppShell, Button, Group, NavLink, ScrollArea, Stack, Text, Title } from "@mantine/core";
 import { useIdle } from "@mantine/hooks";
 import { EINSTELLUNGS_SEITEN, Einstellungen, type EinstellungsSeite } from "./Einstellungen";
 import { CODE_BESTAETIGT, einstellungLesen } from "../lib/einstellungen";
@@ -49,19 +49,26 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
         <Group h="100%" justify="space-between">
           <Title order={3}>Vermögensblick</Title>
           <Group>
-            {/* Der Werte-Assistent folgt in einer eigenen Story; der Knopf bleibt trotzdem immer an seinem Platz. */}
-            <Button size="lg" disabled title="Kommt mit einer der nächsten Versionen">
-              Werte aktualisieren
-            </Button>
-            <Button size="lg" variant="default" onClick={abmelden} title={`Sperrt sich auch selbst nach ${AUTO_SPERRE_MINUTEN} Minuten ohne Bedienung`}>
-              Sperren
-            </Button>
+            {/* Der Werte-Assistent folgt in einer eigenen Story; der Knopf bleibt trotzdem immer an seinem Platz.
+                Hinweise stehen sichtbar daneben, nicht nur als Tooltip (nichts Verstecktes). */}
+            <Stack gap={0} align="center">
+              <Button size="md" disabled>
+                Werte aktualisieren
+              </Button>
+              <Text size="xs" c="dimmed">kommt bald</Text>
+            </Stack>
+            <Stack gap={0} align="center">
+              <Button size="md" variant="default" onClick={abmelden}>
+                Sperren
+              </Button>
+              <Text size="xs" c="dimmed">sonst nach {AUTO_SPERRE_MINUTEN} Min. von selbst</Text>
+            </Stack>
           </Group>
         </Group>
       </AppShell.Header>
 
       <AppShell.Navbar p="md">
-        <Stack h="100%" justify="space-between">
+        <AppShell.Section grow component={ScrollArea}>
           <Stack gap="xs">
             {REITER.map((r) => (
               <NavLink
@@ -74,6 +81,8 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
               />
             ))}
           </Stack>
+        </AppShell.Section>
+        <AppShell.Section pt="sm">
           <NavLink
             label="Einstellungen"
             opened={inEinstellungen}
@@ -88,7 +97,7 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
               />
             ))}
           </NavLink>
-        </Stack>
+        </AppShell.Section>
       </AppShell.Navbar>
 
       <AppShell.Main>
