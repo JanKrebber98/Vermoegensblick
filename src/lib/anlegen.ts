@@ -154,6 +154,7 @@ export function anlagePruefen(
   const stand = { datum: heute, stueckzahl, kurs, betrag, umrechnungskurs: null };
   const aktuell = stueckzahl !== null && kurs !== null ? wertVonStand(art, "EUR", stand) : betrag !== null ? Big(betrag).div(100) : null;
   const aktuellCent = aktuell === null ? null : euroZuCent(aktuell);
+  if (aktuell !== null && aktuellCent === null) fehler[wertpapier ? "kurs" : "betrag"] = "Dieser Wert ist zu groß.";
 
   // Kaufwert (nur Wertpapiere fragen danach; bei Betrags-Arten ist der Betrag selbst eingezahlt)
   let kaufCent: number | null = aktuellCent;
@@ -169,6 +170,7 @@ export function anlagePruefen(
       else if (stueckzahl !== null) {
         const wert = Big(stueckzahl).times(k.wert);
         kaufCent = euroZuCent(art === "nennwert_kurs_prozent" ? wert.div(100) : wert);
+        if (kaufCent === null) fehler.kauf = "Dieser Betrag ist zu groß.";
       }
     }
   }
@@ -199,12 +201,13 @@ export function anlagePruefen(
 
   if (Object.keys(fehler).length || e.konto_id === null) return { ok: false, fehler };
 
-  const buchung: NeueAnlage["buchung"] =
-    kaufCent === null || kaufCent === 0
+  // Im genauen Weg stehen die Stücke in den Buchungen: der Kauf kommt immer, auch für 0 € (Geschenk,
+  // KAN-296). Eine Einzahlung über 0 € wäre dagegen nichtssagend.
+  const buchung: NeueAnlage["buchung"] = genau
+    ? { datum: buchungsdatum, art: "kauf", stueckzahl, betrag: kaufCent ?? 0 }
+    : kaufCent === null || kaufCent === 0
       ? null
-      : genau
-        ? { datum: buchungsdatum, art: "kauf", stueckzahl, betrag: kaufCent }
-        : { datum: buchungsdatum, art: "einzahlung", stueckzahl: null, betrag: kaufCent };
+      : { datum: buchungsdatum, art: "einzahlung", stueckzahl: null, betrag: kaufCent };
 
   return {
     ok: true,

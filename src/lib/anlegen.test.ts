@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { type AnlageEingabe, anlagePruefen, LEERE_EINGABE } from "./anlegen";
+import { Big } from "./rechnen/dezimal";
+import { einstandAm } from "./rechnen/einstand";
+import { festgeldZinsen } from "./rechnen/zinsen";
+import { wertAm } from "./rechnen/wert";
 
 const HEUTE = "2026-12-08";
 const ETF = { id: 1, eingabeart: "stueck_kurs" as const };
@@ -89,6 +93,12 @@ describe("Wertpapiere: genauer Weg (KAN-27)", () => {
     expect(a.buchung).toEqual({ datum: "2024-03-15", art: "kauf", stueckzahl: "10", betrag: 90000 });
   });
 
+  it("auch ein geschenktes Wertpapier (0 €) bekommt einen Kauf mit Stückzahl (KAN-296)", () => {
+    const a = ok(eingabe({ typ: ETF, stueck: "10", kurs: "50", kauf: "0", erfassung: "genau" }));
+    expect(a.buchung).toEqual({ datum: HEUTE, art: "kauf", stueckzahl: "10", betrag: 0 });
+    expect(ok(eingabe({ typ: ETF, stueck: "10", kurs: "0", erfassung: "genau" })).buchung).toMatchObject({ art: "kauf", stueckzahl: "10", betrag: 0 });
+  });
+
   it("ohne Kaufdatum gilt heute; ein Datum in der Zukunft geht nicht", () => {
     expect(ok(eingabe({ typ: ETF, stueck: "1", kurs: "10", erfassung: "genau" })).buchung?.datum).toBe(HEUTE);
     expect(fehler(eingabe({ typ: ETF, stueck: "1", kurs: "10", erfassung: "genau", kaufdatum: "01.01.2030" })).kaufdatum).toContain(
@@ -109,6 +119,28 @@ describe("Betrags-Arten (KAN-27)", () => {
     expect(a.position).toMatchObject({ zinssatz: "3.25", beginn: "2026-06-01", faellig_am: "2027-06-01" });
     expect(a.wertstand).toEqual({ datum: HEUTE, stueckzahl: null, kurs: null, betrag: 1000000 });
     expect(a.buchung).toEqual({ datum: "2026-06-01", art: "einzahlung", stueckzahl: null, betrag: 1000000 });
+  });
+
+  it("Beginn in der Vergangenheit: Rechenkern sieht Einstand, Wert und Zinsen seit Beginn (KAN-296)", () => {
+    const a = ok(eingabe({ typ: FESTGELD, betrag: "10.000", zinssatz: "3,65", beginn: "08.12.2025", faellig: "08.12.2027" }));
+    const e = einstandAm([a.buchung!], HEUTE);
+    expect(e.ok && e.einstand.toFixed(2)).toBe("10000.00");
+    const w = wertAm("betrag_zins_laufzeit", "EUR", [{ ...a.wertstand, umrechnungskurs: null }], HEUTE);
+    expect(w.erfasst && w.euro.toFixed(2)).toBe("10000.00");
+    const z = festgeldZinsen(
+      { betrag: Big(a.wertstand.betrag!).div(100), zinssatz: a.position.zinssatz, beginn: a.position.beginn, faelligAm: a.position.faellig_am },
+      HEUTE,
+    );
+    expect(z).not.toBeNull();
+    expect(z!.bisHeute.toFixed(2)).toBe("365.00"); // 10.000 € × 3,65 % × 365/365
+  });
+
+  it("Wertpapier im einfachen Weg: Einstand = Kaufwert, Stückzahl im Wertstand (KAN-296)", () => {
+    const a = ok(eingabe({ typ: ETF, stueck: "10", kurs: "120", kauf: "1.000" }));
+    const e = einstandAm([a.buchung!], HEUTE);
+    expect(e.ok && e.einstand.toFixed(2)).toBe("1000.00");
+    const w = wertAm("stueck_kurs", "EUR", [{ ...a.wertstand, umrechnungskurs: null }], HEUTE);
+    expect(w.erfasst && w.euro.toFixed(2)).toBe("1200.00");
   });
 
   it("ein Beginn in der Zukunft: Einzahlung heute, damit der Einstand schon zählt", () => {

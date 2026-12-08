@@ -18,7 +18,7 @@ import {
   Title,
 } from "@mantine/core";
 import { fehlertext } from "../lib/db";
-import { aendern } from "../lib/daten/aenderungen";
+import { aendern, useVerlauf } from "../lib/daten/aenderungen";
 import { anlageAnlegen } from "../lib/daten/anlagen";
 import { kontoAnlegen, kontoName } from "../lib/daten/konten";
 import { ansEnde } from "../lib/daten/anlagearten";
@@ -36,6 +36,8 @@ import {
 } from "../lib/daten/tabellen";
 import { type AnlageEingabe, anlagePruefen, type Fehler, type Feldname, istWertpapier, LEERE_EINGABE, mitZins } from "../lib/anlegen";
 import { zeigeBetrag } from "../lib/rechnen/anzeige";
+import { euroZuCent } from "../lib/rechnen/dezimal";
+import { wertVonStand } from "../lib/rechnen/wert";
 import { FELDART_NAMEN } from "./Anlagearten";
 import { Erklaerung } from "../komponenten/Erklaerung";
 
@@ -95,14 +97,30 @@ export function NeueAnlage({ fertig }: { fertig: () => void }) {
     Promise.all([klassenTabelle.alle(), typenTabelle.alle(), kontenTabelle.alle(), profileTabelle.alle()])
       .then(([klassen, typen, konten, profile]) => setDaten({ klassen, typen, konten, profile }))
       .catch((x) => setMeldung(fehlertext(x)));
+  // Nach jeder Änderung und jedem Rückgängig neu laden (KAN-296): ein zurückgenommenes Konto
+  // darf nicht gewählt bleiben.
+  const { stand } = useVerlauf();
   useEffect(() => {
     laden();
-  }, []);
+  }, [stand]);
+  useEffect(() => {
+    if (!daten) return;
+    const kontoWeg = e.konto_id !== null && !daten.konten.some((k) => k.id === e.konto_id);
+    const typWeg = e.typ !== null && !daten.typen.some((t) => t.id === e.typ!.id);
+    if (typWeg) {
+      setE({ ...LEERE_EINGABE, konto_id: kontoWeg ? null : e.konto_id });
+      setSchrittNr(0);
+    } else if (kontoWeg) {
+      setE((alt) => ({ ...alt, konto_id: null }));
+      setSchrittNr((n) => Math.min(n, 1));
+    }
+  }, [daten, e.konto_id, e.typ]);
 
   // Felder des gewählten Typs (Vorlage und eigene)
   const typId = e.typ?.id ?? null;
   useEffect(() => {
-    if (typId === null) return setFelder([]);
+    setFelder([]);
+    if (typId === null) return;
     let aktiv = true;
     feldDefinitionen
       .alle({ wo: { typ_id: typId } })
@@ -118,6 +136,10 @@ export function NeueAnlage({ fertig }: { fertig: () => void }) {
     () => ["art", "bank", "name", "menge", ...(art && istWertpapier(art) ? (["weg"] as const) : []), ...(felder.length ? (["felder"] as const) : [])],
     [art, felder.length],
   );
+  // Wird die Liste kürzer (anderer Typ ohne Felder), nicht hinter dem Ende stehen bleiben.
+  useEffect(() => {
+    if (schrittNr > schritte.length - 1) setSchrittNr(schritte.length - 1);
+  }, [schrittNr, schritte.length]);
   const schritt = schritte[Math.min(schrittNr, schritte.length - 1)];
   const letzter = schrittNr >= schritte.length - 1;
 
@@ -130,6 +152,11 @@ export function NeueAnlage({ fertig }: { fertig: () => void }) {
       Object.entries(r.fehler).filter(([k]) => nurSchritt === null || gehoertZu(nurSchritt, k as Feldname)),
     ) as Fehler;
     return { r, hier };
+  }
+
+  function zurueck(n: number) {
+    setFehler({});
+    setSchrittNr(n);
   }
 
   function weiter() {
@@ -190,7 +217,7 @@ export function NeueAnlage({ fertig }: { fertig: () => void }) {
   return (
     <Paper withBorder p="lg">
       <Stack gap="lg">
-        <Stepper active={schrittNr} onStepClick={(n) => n < schrittNr && setSchrittNr(n)} size="sm" allowNextStepsSelect={false}>
+        <Stepper active={Math.min(schrittNr, schritte.length - 1)} onStepClick={(n) => n < schrittNr && zurueck(n)} size="sm" allowNextStepsSelect={false}>
           {schritte.map((s) => (
             <Stepper.Step key={s} label={SCHRITT_TITEL[s]} />
           ))}
@@ -287,7 +314,7 @@ export function NeueAnlage({ fertig }: { fertig: () => void }) {
           <Group>
             <Button variant="default" onClick={fertig}>Abbrechen</Button>
             {schrittNr > 0 && (
-              <Button variant="default" onClick={() => setSchrittNr((n) => n - 1)}>
+              <Button variant="default" onClick={() => zurueck(schrittNr - 1)}>
                 Zurück
               </Button>
             )}
@@ -345,6 +372,7 @@ function SchrittBank(props: { daten: Stammdaten; gewaehlt: number | null; fehler
   const [neu, setNeu] = useState(daten.konten.length === 0);
   const [bank, setBank] = useState("");
   const [name, setName] = useState("");
+  const [profil, setProfil] = useState(String(daten.profile[0]?.id ?? ""));
   const [fehler, setFehler] = useState<string | null>(null);
   const [laeuft, setLaeuft] = useState(false);
 
@@ -352,12 +380,12 @@ function SchrittBank(props: { daten: Stammdaten; gewaehlt: number | null; fehler
     if (laeuft) return;
     if (!bank.trim()) return setFehler("Bitte gib die Bank ein.");
     if (!name.trim()) return setFehler("Bitte gib einen Namen ein, z. B. „Depot“.");
-    if (!daten.profile.length) return setFehler("Es gibt noch kein Profil.");
+    if (!profil) return setFehler("Es gibt noch kein Profil.");
     setLaeuft(true);
     setFehler(null);
     try {
       const [ergebnis] = await aendern(
-        kontoAnlegen({ profil_id: daten.profile[0].id, bank: bank.trim(), name: name.trim(), notiz: null, reihenfolge: ansEnde(daten.konten) }),
+        kontoAnlegen({ profil_id: Number(profil), bank: bank.trim(), name: name.trim(), notiz: null, reihenfolge: ansEnde(daten.konten) }),
       );
       await props.neuGeladen();
       waehlen(ergebnis.letzte_id);
@@ -395,6 +423,18 @@ function SchrittBank(props: { daten: Stammdaten; gewaehlt: number | null; fehler
               <TextInput label="Bank" placeholder="z. B. Comdirect" value={bank} onChange={(x) => setBank(x.currentTarget.value)} size="md" />
               <TextInput label="Name" placeholder="z. B. Depot" value={name} onChange={(x) => setName(x.currentTarget.value)} size="md" />
             </Group>
+            {daten.profile.length > 1 && (
+              <Select
+                label="Profil"
+                description="Wem gehört das Konto?"
+                data={daten.profile.map((p) => ({ value: String(p.id), label: p.name }))}
+                value={profil}
+                onChange={(x) => x && setProfil(x)}
+                allowDeselect={false}
+                size="md"
+                maw={360}
+              />
+            )}
             {fehler && <Alert color="red">{fehler}</Alert>}
             <Group>
               <Button loading={laeuft} onClick={anlegen}>
@@ -431,12 +471,9 @@ function SchrittMenge({ e, setze, fehler }: { e: AnlageEingabe; setze: (a: Parti
   );
   // Vorschau des heutigen Werts, sobald die Pflichtangaben stimmen
   const vorschau = anlagePruefen({ ...e, kauf: "", felder: {}, kaufdatum: "" }, [], heuteIso());
-  const wert =
-    vorschau.ok && vorschau.anlage.buchung
-      ? zeigeBetrag(vorschau.anlage.buchung.betrag)
-      : vorschau.ok && vorschau.anlage.wertstand.betrag !== null
-        ? zeigeBetrag(vorschau.anlage.wertstand.betrag)
-        : null;
+  const heute = vorschau.ok ? wertVonStand(art, "EUR", { ...vorschau.anlage.wertstand, umrechnungskurs: null }) : null;
+  const cent = heute === null ? null : euroZuCent(heute);
+  const wert = cent === null ? null : zeigeBetrag(cent);
 
   if (art === "stueck_kurs" || art === "nennwert_kurs_prozent") {
     const anleihe = art === "nennwert_kurs_prozent";
