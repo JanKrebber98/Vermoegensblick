@@ -4,6 +4,11 @@ import { invoke } from "@tauri-apps/api/core";
 /** SQL-Parameter: Beträge als Cent (Ganzzahl), Kurse und Stückzahlen als Text. */
 export type Param = string | number | boolean | null;
 export type Zeile = Record<string, string | number | null>;
+/** Ein SQL-Befehl mit Parametern; mehrere zusammen laufen in `db.ausfuehren` als Transaktion. */
+export interface Befehl {
+  sql: string;
+  params?: Param[];
+}
 
 export interface Status {
   zustand: "neu" | "gesperrt" | "entsperrt" | "schluessel_fehlt" | "daten_fehlen";
@@ -47,7 +52,7 @@ export const db = {
   },
 
   /** Alle Befehle laufen in einer Transaktion: entweder alle oder keiner. */
-  ausfuehren(befehle: { sql: string; params?: Param[] }[]): Promise<Ergebnis[]> {
+  ausfuehren(befehle: Befehl[]): Promise<Ergebnis[]> {
     befehle.forEach((b) => pruefeParams(b.params ?? []));
     return invoke<Ergebnis[]>("ausfuehren", {
       befehle: befehle.map((b) => ({ sql: b.sql, params: b.params ?? [] })),
