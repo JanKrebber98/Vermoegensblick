@@ -25,6 +25,8 @@ dist-ssr
 
 # Echte Finanzdaten und Schluessel nie einchecken
 Daten/
+# Unter Windows (ignorecase) träfe die Regel sonst auch den Quellcode-Ordner src/lib/daten (KAN-288)
+!/src/lib/daten/
 *.db
 *.db-journal
 *.db-wal
