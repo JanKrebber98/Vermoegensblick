@@ -3,7 +3,6 @@
 // Entfernte Einträge liegen im Papierkorb; gelöscht wird nichts.
 import { useEffect, useState } from "react";
 import {
-  ActionIcon,
   Alert,
   Badge,
   Button,
@@ -22,7 +21,7 @@ import {
   Title,
 } from "@mantine/core";
 import { fehlertext } from "../lib/db";
-import { type Aenderung, aendern, useVerlauf } from "../lib/daten/aenderungen";
+import { useVerlauf } from "../lib/daten/aenderungen";
 import {
   ansEnde,
   EINGABEART_FEST,
@@ -55,6 +54,7 @@ import {
 import { EINGABEARTEN, type Eingabeart } from "../lib/rechnen/wert";
 import { VORLAGEN, vorlageZu } from "../lib/vorlagen";
 import { Erklaerung } from "../komponenten/Erklaerung";
+import { ausfuehren, type Erzeugen, Fuss, Pfeile, useAbschicken } from "../komponenten/Bedienung";
 
 export const EINGABEART_NAMEN: Record<Eingabeart, string> = {
   stueck_kurs: "Stückzahl × Kurs (z. B. ETF, Aktie)",
@@ -75,34 +75,6 @@ export const FELDART_NAMEN: Record<Feldart, string> = {
 };
 
 const FARBEN = ["#4c6ef5", "#12b886", "#fab005", "#fa5252", "#be4bdb", "#15aabf", "#fd7e14", "#82c91e", "#e64980", "#868e96"];
-
-type Erzeugen = () => Aenderung | (() => Promise<Aenderung>) | null;
-
-/** Führt eine Änderung aus; Fehler (auch beim Zusammenstellen, z. B. ungültige Eingaben) werfen. */
-async function ausfuehren(erzeugen: Erzeugen) {
-  const a = erzeugen();
-  if (a) await aendern(a);
-}
-
-/** Für Dialoge: abschicken, bei Erfolg schließen, sonst den Fehler im Dialog zeigen. */
-function useAbschicken(schliessen: () => void) {
-  const [fehler, setFehler] = useState<string | null>(null);
-  const [laeuft, setLaeuft] = useState(false);
-  async function abschicken(erzeugen: Erzeugen) {
-    if (laeuft) return;
-    setFehler(null);
-    setLaeuft(true);
-    try {
-      await ausfuehren(erzeugen);
-      schliessen();
-    } catch (e) {
-      setFehler(fehlertext(e));
-    } finally {
-      setLaeuft(false);
-    }
-  }
-  return { fehler, setFehler, laeuft, abschicken };
-}
 
 interface Daten {
   klassen: Klasse[];
@@ -132,19 +104,6 @@ function SeitenWechsel({ von, nach }: { von: Klasse | undefined; nach: Klasse | 
 }
 
 const anlagenText = (n: number) => `${n} Anlage${n === 1 ? "" : "n"}`;
-
-function Pfeile({ oben, unten, name }: { oben: (() => void) | null; unten: (() => void) | null; name: string }) {
-  return (
-    <Group gap={4} wrap="nowrap">
-      <ActionIcon variant="default" size="lg" disabled={!oben} onClick={oben ?? undefined} aria-label={`${name} nach oben`} title="Nach oben">
-        ↑
-      </ActionIcon>
-      <ActionIcon variant="default" size="lg" disabled={!unten} onClick={unten ?? undefined} aria-label={`${name} nach unten`} title="Nach unten">
-        ↓
-      </ActionIcon>
-    </Group>
-  );
-}
 
 export function Anlagearten() {
   const { stand } = useVerlauf();
@@ -384,18 +343,6 @@ function Felder(props: {
 }
 
 // ---------------------------------------------------------------- Dialoge
-
-function Fuss({ fehler, laeuft, ok, okText, schliessen }: { fehler: string | null; laeuft: boolean; ok: () => void; okText: string; schliessen: () => void }) {
-  return (
-    <>
-      {fehler && <Alert color="red">{fehler}</Alert>}
-      <Group justify="flex-end">
-        <Button variant="default" onClick={schliessen}>Abbrechen</Button>
-        <Button loading={laeuft} onClick={ok}>{okText}</Button>
-      </Group>
-    </>
-  );
-}
 
 const NEUER_TOPF = "neu";
 const KEIN_TOPF = "kein";

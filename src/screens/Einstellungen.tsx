@@ -5,6 +5,7 @@ import { CODE_BESTAETIGT, einstellungSchreiben } from "../lib/einstellungen";
 import { CodeAnzeige } from "./CodeAnzeige";
 import { Papierkorb } from "./Papierkorb";
 import { Anlagearten } from "./Anlagearten";
+import { Konten } from "./Konten";
 
 function Sicherungen() {
   const [liste, setListe] = useState<Sicherung[]>([]);
@@ -138,9 +139,10 @@ function CodeErneuern({ fertig }: { fertig: () => void }) {
   );
 }
 
-/** Unterseiten der Einstellungen; nur was schon umgesetzt ist (Konten, Profile, Zielquoten,
+/** Unterseiten der Einstellungen; nur was schon umgesetzt ist (Profile, Zielquoten,
  * Freistellungsaufträge folgen mit ihren Stories). */
 export const EINSTELLUNGS_SEITEN = [
+  { id: "konten", name: "Konten und Depots" },
   { id: "anlagearten", name: "Anlagearten" },
   { id: "sicherung", name: "Sicherung" },
   { id: "passwort", name: "Passwort und Code" },
@@ -153,6 +155,7 @@ export function Einstellungen({ seite, codeGeaendert }: { seite: EinstellungsSei
   return (
     <Stack maw={seite === "anlagearten" ? 1200 : 900}>
       <Title order={2}>Einstellungen › {name}</Title>
+      {seite === "konten" && <Konten />}
       {seite === "anlagearten" && <Anlagearten />}
       {seite === "sicherung" && <Sicherungen />}
       {seite === "papierkorb" && <Papierkorb />}
