@@ -3,7 +3,7 @@
 // `null` heißt „nicht berechenbar“, z. B. bei Einstand 0 oder fehlenden Angaben.
 import { Big, centZuEuro, type Dezimal } from "./dezimal";
 import type { Buchung } from "./einstand";
-import { type Eingabeart, wertAm, wertVonStand, type Wertstand } from "./wert";
+import { type Eingabeart, massgeblicherStand, wertVonStand, type Wertstand } from "./wert";
 
 /** Was der Rechenkern über eine Position wissen muss. */
 export interface PositionDaten {
@@ -37,18 +37,28 @@ function nettoZufluss(buchungen: readonly Buchung[], anfang: string, ende: strin
 
 /**
  * Veränderung im Zeitraum (anfang, ende]: Wert am Ende − Wert am Anfang − (Zuflüsse − Abflüsse).
- * Buchungen am Anfangstag stecken schon im Anfangswert. Gab es am Anfang noch keinen Wertstand
- * (Position im Zeitraum neu), zählt der Anfangswert als 0.
+ * Als Werte gelten die maßgeblichen Wertstände an den Grenzen, die älter sein können. Gezählt
+ * werden daher die Buchungen zwischen diesen beiden Wertständen, nicht zwischen den Grenzen:
+ * Buchungen am Tag des Anfangs-Wertstands stecken schon in seinem Wert, Buchungen nach dem
+ * End-Wertstand noch nicht. Ohne Anfangs-Wertstand (Position neu) ist der Anfangswert 0 und alle
+ * Buchungen bis zum End-Wertstand zählen.
  */
 export function veraenderungImZeitraum(p: PositionDaten, anfang: string, ende: string): Dezimal | null {
-  const amEnde = wertAm(p.art, p.waehrung, p.staende, ende);
-  if (!amEnde.erfasst) return null;
-  const amAnfang = wertAm(p.art, p.waehrung, p.staende, anfang);
-  let anfangswert: Dezimal;
-  if (amAnfang.erfasst) anfangswert = amAnfang.euro;
-  else if (amAnfang.grund === "kein_wertstand") anfangswert = Big(0);
-  else return null;
-  return amEnde.euro.minus(anfangswert).minus(nettoZufluss(p.buchungen, anfang, ende));
+  const endStand = massgeblicherStand(p.staende, ende);
+  if (endStand === null) return null;
+  const endwert = wertVonStand(p.art, p.waehrung, endStand);
+  if (endwert === null) return null;
+
+  const anfangsStand = massgeblicherStand(p.staende, anfang);
+  let anfangswert = Big(0);
+  let fensterAnfang = ""; // vor jedem ISO-Datum
+  if (anfangsStand !== null) {
+    const w = wertVonStand(p.art, p.waehrung, anfangsStand);
+    if (w === null) return null;
+    anfangswert = w;
+    fensterAnfang = anfangsStand.datum;
+  }
+  return endwert.minus(anfangswert).minus(nettoZufluss(p.buchungen, fensterAnfang, endStand.datum));
 }
 
 /**
