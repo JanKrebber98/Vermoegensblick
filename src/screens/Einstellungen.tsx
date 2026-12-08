@@ -3,6 +3,8 @@ import { Alert, Badge, Button, Group, Paper, PasswordInput, Stack, Table, Text, 
 import { db, fehlertext, type Sicherung } from "../lib/db";
 import { CODE_BESTAETIGT, einstellungSchreiben } from "../lib/einstellungen";
 import { CodeAnzeige } from "./CodeAnzeige";
+import { Papierkorb } from "./Papierkorb";
+import { Erklaerung } from "../komponenten/Erklaerung";
 
 interface TypZeile {
   [k: string]: string | number | null;
@@ -42,9 +44,9 @@ function Anlagearten() {
       <Table fz="md">
         <Table.Thead>
           <Table.Tr>
-            <Table.Th>Klasse</Table.Th>
-            <Table.Th>Typ</Table.Th>
-            <Table.Th>Eingabeart</Table.Th>
+            <Table.Th>Klasse <Erklaerung wort="klasse" /></Table.Th>
+            <Table.Th>Typ <Erklaerung wort="typ" /></Table.Th>
+            <Table.Th>Eingabeart <Erklaerung wort="eingabeart" /></Table.Th>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
@@ -201,6 +203,7 @@ export const EINSTELLUNGS_SEITEN = [
   { id: "anlagearten", name: "Anlagearten" },
   { id: "sicherung", name: "Sicherung" },
   { id: "passwort", name: "Passwort und Code" },
+  { id: "papierkorb", name: "Papierkorb" },
 ] as const;
 export type EinstellungsSeite = (typeof EINSTELLUNGS_SEITEN)[number]["id"];
 
@@ -211,6 +214,7 @@ export function Einstellungen({ seite, codeGeaendert }: { seite: EinstellungsSei
       <Title order={2}>Einstellungen › {name}</Title>
       {seite === "anlagearten" && <Anlagearten />}
       {seite === "sicherung" && <Sicherungen />}
+      {seite === "papierkorb" && <Papierkorb />}
       {seite === "passwort" && (
         <>
           <PasswortAendern />

@@ -291,6 +291,8 @@ function tabelle<T extends { id: number }>(name: string, schema: Schema<T>, ordn
   }
 
   return {
+    /** Tabellenname, z. B. für Rückgängig einer Neuanlage */
+    tabelle: name,
     abfrageBefehl,
     async alle(lesen: Lesen<T> = {}): Promise<T[]> {
       const b = abfrageBefehl(lesen);
