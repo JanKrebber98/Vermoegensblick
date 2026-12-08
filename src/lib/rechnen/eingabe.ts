@@ -9,6 +9,7 @@ const schlecht = <T>(fehler: string): Eingabe<T> => ({ ok: false, fehler });
 
 const KEINE_ZAHL = "Bitte gib eine Zahl ein.";
 const UNKLARE_ZAHL = "Diese Zahl ist nicht eindeutig. Bitte schreib sie wie 1.234,56.";
+const MIT_KOMMA = "Bitte schreib die Zahl mit Komma, z. B. 3,452.";
 
 /** Tausendergruppen: erste Gruppe 1–3 Ziffern ohne führende Null, alle weiteren genau 3. */
 function tausenderGruppen(teil: string, trenner: string): string | null {
@@ -25,8 +26,11 @@ function tausenderGruppen(teil: string, trenner: string): string | null {
  * - Nur Punkt: „1.234“ und „1.234.567“ sind Tausenderpunkte (so schreibt man in Deutschland);
  *   jeder andere einzelne Punkt ist ein Dezimalpunkt („1234.56“, „98.40“).
  * Leerzeichen, „€“ und „%“ werden ignoriert, „−“ zählt wie „-“.
+ *
+ * `punktUnklar`: bei Stückzahl und Kurs ist „3.452“ meist 3,452 gemeint, nicht 3452. Dann wird
+ * ein einzelner Punkt mit genau drei Ziffern dahinter abgelehnt, statt still Tausend zu lesen.
  */
-export function leseDezimal(roh: string): Eingabe<Dezimal> {
+export function leseDezimal(roh: string, { punktUnklar = false }: { punktUnklar?: boolean } = {}): Eingabe<Dezimal> {
   let s = roh.replace(/[\s€%]/g, "").replace(/−/g, "-");
   if (s === "") return schlecht(KEINE_ZAHL);
 
@@ -58,6 +62,7 @@ export function leseDezimal(roh: string): Eingabe<Dezimal> {
   } else if (punkte === 1) {
     const tausender = tausenderGruppen(s, ".");
     if (tausender !== null) {
+      if (punktUnklar) return schlecht(MIT_KOMMA);
       ganz = tausender;
     } else {
       [ganz, bruch] = s.split(".");
@@ -81,7 +86,7 @@ export function leseBetragCent(roh: string): Eingabe<number> {
 }
 
 function leseNichtNegativ(roh: string, maxStellen: number, name: string): Eingabe<string> {
-  const e = leseDezimal(roh);
+  const e = leseDezimal(roh, { punktUnklar: true });
   if (!e.ok) return e;
   if (e.wert.lt(0)) return schlecht(`${name} kann nicht negativ sein.`);
   if (nachkommastellen(e.wert) > maxStellen) {
@@ -100,8 +105,17 @@ function tageImMonat(jahr: number, monat: number): number {
   return new Date(Date.UTC(jahr, monat, 0)).getUTCDate();
 }
 
-/** Datum „15.03.2027“, „5.3.2027“, „15.03.27“ oder „2027-03-15“ → ISO-Text „2027-03-15“. */
-export function leseDatum(roh: string): Eingabe<string> {
+function heuteIso(): string {
+  const d = new Date();
+  const zwei = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${zwei(d.getMonth() + 1)}-${zwei(d.getDate())}`;
+}
+
+/**
+ * Datum „15.03.2027“, „5.3.2027“, „15.03.27“ oder „2027-03-15“ → ISO-Text „2027-03-15“.
+ * Zweistellige Jahre: bis 10 Jahre nach `heute` als 20xx, sonst 19xx („01.01.95“ → 1995).
+ */
+export function leseDatum(roh: string, heute: string = heuteIso()): Eingabe<string> {
   const s = roh.trim();
   let tag: number, monat: number, jahr: number;
   const deutsch = /^(\d{1,2})\.(\d{1,2})\.(\d{2}|\d{4})$/.exec(s);
@@ -110,7 +124,10 @@ export function leseDatum(roh: string): Eingabe<string> {
     tag = Number(deutsch[1]);
     monat = Number(deutsch[2]);
     jahr = Number(deutsch[3]);
-    if (deutsch[3].length === 2) jahr += 2000;
+    if (deutsch[3].length === 2) {
+      jahr += 2000;
+      if (jahr > Number(heute.slice(0, 4)) + 10) jahr -= 100;
+    }
   } else if (iso) {
     jahr = Number(iso[1]);
     monat = Number(iso[2]);
