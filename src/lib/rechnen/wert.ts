@@ -3,7 +3,8 @@
 import { Big, centZuEuro, type Dezimal } from "./dezimal";
 
 /** Rechenkern eines Typs, wie in der Spalte `typ.eingabeart`. */
-export type Eingabeart = "stueck_kurs" | "nennwert_kurs_prozent" | "betrag_zins_laufzeit" | "betrag_zins" | "nur_betrag";
+export const EINGABEARTEN = ["stueck_kurs", "nennwert_kurs_prozent", "betrag_zins_laufzeit", "betrag_zins", "nur_betrag"] as const;
+export type Eingabeart = (typeof EINGABEARTEN)[number];
 
 /** Eine Zeile aus `wertstand`: Stückzahl und Kurs als Dezimaltext, Betrag in Cent der Positionswährung. */
 export interface Wertstand {
