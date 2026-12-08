@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Alert, AppShell, Button, Group, NavLink, ScrollArea, Stack, Text, Title } from "@mantine/core";
 import { useIdle } from "@mantine/hooks";
+import { MeineAnlagen } from "./MeineAnlagen";
 import { EINSTELLUNGS_SEITEN, Einstellungen, type EinstellungsSeite } from "./Einstellungen";
 import { CODE_BESTAETIGT, einstellungLesen } from "../lib/einstellungen";
 import { NichtZuruecknehmbar, rueckgaengig, useVerlauf, verlaufLeeren } from "../lib/daten/aenderungen";
@@ -175,6 +176,8 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
           )}
           {inEinstellungen ? (
             <Einstellungen seite={ansicht.einstellung} codeGeaendert={codePruefen} />
+          ) : ansicht.reiter === "anlagen" ? (
+            <MeineAnlagen />
           ) : (
             <Stack>
               <Title order={2}>
