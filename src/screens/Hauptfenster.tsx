@@ -3,6 +3,10 @@ import { Alert, AppShell, Button, Group, NavLink, ScrollArea, Stack, Text, Title
 import { useIdle } from "@mantine/hooks";
 import { EINSTELLUNGS_SEITEN, Einstellungen, type EinstellungsSeite } from "./Einstellungen";
 import { CODE_BESTAETIGT, einstellungLesen } from "../lib/einstellungen";
+import { rueckgaengig, useVerlauf, verlaufLeeren } from "../lib/daten/aenderungen";
+import { fehlertext } from "../lib/db";
+import { useSchriftgroesse } from "../lib/schrift";
+import { Erklaerung } from "../komponenten/Erklaerung";
 
 const REITER = [
   { id: "uebersicht", name: "Übersicht" },
@@ -25,6 +29,24 @@ const AUTO_SPERRE_MINUTEN = 15;
 export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warnung: string | null }) {
   const [ansicht, setAnsicht] = useState<Ansicht>({ reiter: "uebersicht" });
   const [codeFehlt, setCodeFehlt] = useState(false);
+  const [meldung, setMeldung] = useState<{ farbe: string; text: string } | null>(null);
+  const { letzte } = useVerlauf();
+  const schrift = useSchriftgroesse();
+
+  // Nach dem Sperren lässt sich nichts mehr zurücknehmen.
+  const sperren = useCallback(() => {
+    verlaufLeeren();
+    abmelden();
+  }, [abmelden]);
+
+  async function zuruecknehmen() {
+    try {
+      const was = await rueckgaengig();
+      if (was) setMeldung({ farbe: "blue", text: `Zurückgenommen: ${was}` });
+    } catch (e) {
+      setMeldung({ farbe: "red", text: `Zurücknehmen hat nicht geklappt: ${fehlertext(e)}` });
+    }
+  }
 
   // Jede Eingabe wird sofort gespeichert, daher kann jederzeit gesperrt werden.
   const untaetig = useIdle(AUTO_SPERRE_MINUTEN * 60 * 1000, {
@@ -32,8 +54,8 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
     events: ["mousemove", "mousedown", "keydown", "wheel", "touchstart"],
   });
   useEffect(() => {
-    if (untaetig) abmelden();
-  }, [untaetig, abmelden]);
+    if (untaetig) sperren();
+  }, [untaetig, sperren]);
 
   const codePruefen = useCallback(() => {
     einstellungLesen(CODE_BESTAETIGT).then((w) => setCodeFehlt(!w)).catch(() => setCodeFehlt(true));
@@ -44,11 +66,28 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
   const reiter = "reiter" in ansicht ? REITER.find((r) => r.id === ansicht.reiter) : undefined;
 
   return (
-    <AppShell header={{ height: 72 }} navbar={{ width: 260, breakpoint: 0 }} padding="lg">
+    <AppShell header={{ height: 80 }} navbar={{ width: 260, breakpoint: 0 }} padding="lg">
       <AppShell.Header px="lg">
         <Group h="100%" justify="space-between">
           <Title order={3}>Vermögensblick</Title>
-          <Group>
+          <Group align="flex-start" pt={8}>
+            <Stack gap={0} align="center" maw={220}>
+              <Button size="md" variant="default" disabled={!letzte} onClick={zuruecknehmen}>
+                Rückgängig
+              </Button>
+              <Text size="xs" c="dimmed" truncate="end" maw={220}>{letzte ?? "nichts zum Zurücknehmen"}</Text>
+            </Stack>
+            <Stack gap={0} align="center">
+              <Group gap={4}>
+                <Button size="md" variant="default" disabled={!schrift.kannKleiner} onClick={schrift.kleiner} aria-label="Schrift kleiner">
+                  A−
+                </Button>
+                <Button size="md" variant="default" disabled={!schrift.kannGroesser} onClick={schrift.groesser} aria-label="Schrift größer">
+                  A+
+                </Button>
+              </Group>
+              <Text size="xs" c="dimmed">Schrift</Text>
+            </Stack>
             {/* Der Werte-Assistent folgt in einer eigenen Story; der Knopf bleibt trotzdem immer an seinem Platz.
                 Hinweise stehen sichtbar daneben, nicht nur als Tooltip (nichts Verstecktes). */}
             <Stack gap={0} align="center">
@@ -58,7 +97,7 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
               <Text size="xs" c="dimmed">kommt bald</Text>
             </Stack>
             <Stack gap={0} align="center">
-              <Button size="md" variant="default" onClick={abmelden}>
+              <Button size="md" variant="default" onClick={sperren}>
                 Sperren
               </Button>
               <Text size="xs" c="dimmed">sonst nach {AUTO_SPERRE_MINUTEN} Min. von selbst</Text>
@@ -103,6 +142,11 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
       <AppShell.Main>
         <Stack>
           {warnung && <Alert color="orange" title="Hinweis">{warnung}</Alert>}
+          {meldung && (
+            <Alert color={meldung.farbe} withCloseButton onClose={() => setMeldung(null)}>
+              {meldung.text}
+            </Alert>
+          )}
           {codeFehlt && (
             <Alert color="yellow" title="Wiederherstellungscode nicht ausgedruckt">
               Ohne ausgedruckten Code sind die Daten verloren, wenn du das Passwort vergisst. Unter Einstellungen ›
@@ -113,7 +157,9 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
             <Einstellungen seite={ansicht.einstellung} codeGeaendert={codePruefen} />
           ) : (
             <Stack>
-              <Title order={2}>{reiter?.name}</Title>
+              <Title order={2}>
+                {reiter?.name} {reiter?.id === "rebalancing" && <Erklaerung wort="rebalancing" />}
+              </Title>
               <Text c="dimmed">Dieser Bereich kommt mit einer der nächsten Versionen.</Text>
             </Stack>
           )}
