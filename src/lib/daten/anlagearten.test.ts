@@ -144,6 +144,8 @@ describe("Typen (KAN-41)", () => {
     await expect(aendern(a.typBearbeiten({ id: 3, eingabeart: "stueck_kurs" }, { eingabeart: "nur_betrag" }, "x"))).rejects.toThrow(
       "Die Eingabeart lässt sich nicht mehr ändern",
     );
+    // Der Hinweis verweist auf keinen Weg, den es nicht gibt: Anlagen wandern nur bei gleicher Eingabeart (KAN-294).
+    expect(a.EINGABEART_FEST).not.toContain("verschiebe");
     expect(ausfuehren).not.toHaveBeenCalled();
   });
 
@@ -156,7 +158,7 @@ describe("Typen (KAN-41)", () => {
   });
 
   it("Entfernen: Anlagen wandern in einen Typ mit gleicher Eingabeart", async () => {
-    abfrage.mockResolvedValueOnce([{ id: 30, typ_id: 4 }]);
+    abfrage.mockResolvedValueOnce([{ id: 30, typ_id: 4 }]).mockResolvedValueOnce([]).mockResolvedValueOnce([]);
     await aendern(a.typEntfernen({ id: 4, name: "APO", eingabeart: "stueck_kurs" }, { id: 2, eingabeart: "stueck_kurs" }));
     expect(letzteBefehle()).toEqual([
       { sql: "UPDATE position SET typ_id = ? WHERE id IN (?)", params: [2, 30] },
@@ -169,6 +171,72 @@ describe("Typen (KAN-41)", () => {
     await expect(
       aendern(a.typEntfernen({ id: 4, name: "APO", eingabeart: "stueck_kurs" }, { id: 6, eingabeart: "betrag_zins" })),
     ).rejects.toThrow("derselben Eingabeart");
+  });
+});
+
+describe("Feldwerte beim Verschieben (KAN-294)", () => {
+  const feld = (id: number, typ_id: number, name: string, feldart: string, schluessel: string | null = null) => ({
+    id, typ_id, schluessel, name, feldart, auswahlwerte: null, in_tabelle_zeigen: 0, reihenfolge: 0, im_papierkorb: 0,
+  });
+
+  it("ordnet über Schlüssel, sonst über den Namen zu, nur bei gleicher Feldart", () => {
+    const { paare, ohneGegenstueck } = a.feldZuordnung(
+      [
+        { id: 1, name: "TER", schluessel: "ter", feldart: "prozent" },
+        { id: 2, name: "Depotnummer", schluessel: null, feldart: "text" },
+        { id: 3, name: "Risiko", schluessel: null, feldart: "text" },
+      ],
+      [
+        { id: 11, name: "Laufende Kosten", schluessel: "ter", feldart: "prozent" },
+        { id: 12, name: " depotnummer ", schluessel: null, feldart: "text" },
+        { id: 13, name: "Risiko", schluessel: null, feldart: "zahl" },
+      ],
+    );
+    expect(paare).toEqual([{ von: 1, nach: 11 }, { von: 2, nach: 12 }]);
+    expect(ohneGegenstueck.map((f) => f.id)).toEqual([3]);
+  });
+
+  it("ein Schlüssel-Treffer geht einem Namens-Treffer vor, auch wenn das Namensfeld vorne steht", () => {
+    const { paare } = a.feldZuordnung(
+      [
+        { id: 1, name: "TER", schluessel: null, feldart: "prozent" },
+        { id: 2, name: "Kosten", schluessel: "ter", feldart: "prozent" },
+      ],
+      [{ id: 11, name: "TER", schluessel: "ter", feldart: "prozent" }],
+    );
+    expect(paare).toEqual([{ von: 2, nach: 11 }]);
+  });
+
+  it("hängt die Werte der verschobenen Anlagen um; ein schon vorhandener Wert im Zielfeld bleibt", async () => {
+    abfrage
+      .mockResolvedValueOnce([{ id: 30, typ_id: 4 }, { id: 31, typ_id: 4 }])
+      .mockResolvedValueOnce([feld(7, 4, "TER", "prozent", "ter")])
+      .mockResolvedValueOnce([feld(9, 2, "TER (laufende Kosten)", "prozent", "ter")])
+      .mockResolvedValueOnce([
+        { position_id: 30, feld_id: 7 },
+        { position_id: 31, feld_id: 7 },
+        { position_id: 31, feld_id: 9 },
+      ]);
+    await aendern(a.typEntfernen({ id: 4, name: "APO", eingabeart: "stueck_kurs" }, { id: 2, eingabeart: "stueck_kurs" }));
+    const befehle = letzteBefehle();
+    expect(befehle).toContainEqual({ sql: "UPDATE feld_wert SET feld_id = ? WHERE position_id = ? AND feld_id = ?", params: [9, 30, 7] });
+    expect(befehle.filter((b) => b.sql.startsWith("UPDATE feld_wert"))).toHaveLength(1);
+    await rueckgaengig();
+    expect(letzteBefehle()).toContainEqual({ sql: "UPDATE feld_wert SET feld_id = ? WHERE position_id = ? AND feld_id = ?", params: [7, 30, 9] });
+  });
+});
+
+describe("Reihenfolge mit frisch gelesener Liste (KAN-294)", () => {
+  it("rechnet mit dem gespeicherten Stand, nicht mit der Liste vom Zeichnen", async () => {
+    // Gespeichert ist schon: 12 vor 11. „11 nach oben“ tauscht deshalb 11 und 12 wieder.
+    const x = await a.verschieben(klassen, async () => [{ id: 10, reihenfolge: 0 }, { id: 12, reihenfolge: 1 }, { id: 11, reihenfolge: 2 }], 11, -1, "x")();
+    expect(x.befehle.map((b) => b.params)).toEqual([[1, 11], [2, 12]]);
+  });
+
+  it("am Rand: nichts gespeichert, nichts im Verlauf", async () => {
+    await aendern(a.verschieben(klassen, async () => [{ id: 10, reihenfolge: 0 }], 10, -1, "x"));
+    expect(ausfuehren).not.toHaveBeenCalled();
+    expect(await rueckgaengig()).toBeNull();
   });
 });
 

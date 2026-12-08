@@ -70,6 +70,8 @@ export function aendern(a: Aenderung | (() => Promise<Aenderung>)): Promise<Erge
   const gen = generation;
   return nacheinander(async () => {
     const aenderung = typeof a === "function" ? await a() : a;
+    // Nichts zu tun (z. B. schon am Rand): kein Eintrag im Verlauf.
+    if (!aenderung.befehle.length) return [];
     const ergebnisse = await speichern(...aenderung.befehle);
     const zurueck = typeof aenderung.rueckgaengig === "function" ? aenderung.rueckgaengig(ergebnisse) : aenderung.rueckgaengig;
     if (gen === generation) {

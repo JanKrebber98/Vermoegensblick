@@ -67,7 +67,14 @@ export function Papierkorb() {
           }),
         ...felder.map((f) => {
           const t = typWeg(f.typ_id);
-          return { tab: feldDefinitionen, id: f.id, art: "Feld", name: f.name, hinweis: hinweis([t && `den Typ „${t.name}“`], "das Feld") };
+          const klasseWeg = klasseZuTyp(f.typ_id);
+          return {
+            tab: feldDefinitionen,
+            id: f.id,
+            art: "Feld",
+            name: f.name,
+            hinweis: hinweis([t && `den Typ „${t.name}“`, klasseWeg && `die Klasse „${klasseWeg.name}“`], "das Feld"),
+          };
         }),
       ];
     })

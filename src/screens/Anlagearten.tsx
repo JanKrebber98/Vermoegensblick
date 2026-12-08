@@ -34,7 +34,8 @@ import {
   klasseEntfernen,
   type PositionenZahl,
   positionenJeTyp,
-  reihenfolgeVerschieben,
+  feldZuordnung,
+  verschieben,
   typAnlegen,
   typBearbeiten,
   typEntfernen,
@@ -117,6 +118,18 @@ type Dialog =
   | { art: "feld"; typ_id: number; feld: FeldDefinition | null }
   | { art: "klasseEntfernen"; klasse: Klasse; anzahl: number }
   | { art: "typEntfernen"; typ: Typ; anzahl: number };
+
+/** Hinweis, wenn Anlagen von Vermögen zu Schulden wechseln oder umgekehrt (KAN-294). */
+function SeitenWechsel({ von, nach }: { von: Klasse | undefined; nach: Klasse | undefined }) {
+  if (!von || !nach || von.zaehlt_als === nach.zaehlt_als) return null;
+  const als = (k: Klasse) => (k.zaehlt_als === "schuld" ? "Schulden" : "Vermögen");
+  return (
+    <Alert color="orange">
+      „{von.name}“ zählt als {als(von)}, „{nach.name}“ als {als(nach)}. Die Anlagen werden danach als {als(nach)} gezählt
+      {nach.zaehlt_als === "schuld" ? " und vom Vermögen abgezogen" : ""}.
+    </Alert>
+  );
+}
 
 const anlagenText = (n: number) => `${n} Anlage${n === 1 ? "" : "n"}`;
 
@@ -206,10 +219,10 @@ export function Anlagearten() {
               <Group gap="xs" wrap="nowrap">
                 <Pfeile
                   name={k.name}
-                  oben={ki > 0 ? () => los(() => reihenfolgeVerschieben(klassen, daten.klassen, ki, -1, `Klasse „${k.name}“ nach oben`)) : null}
+                  oben={ki > 0 ? () => los(() => verschieben(klassen, () => klassen.alle(), k.id, -1, `Klasse „${k.name}“ nach oben`)) : null}
                   unten={
                     ki < daten.klassen.length - 1
-                      ? () => los(() => reihenfolgeVerschieben(klassen, daten.klassen, ki, 1, `Klasse „${k.name}“ nach unten`))
+                      ? () => los(() => verschieben(klassen, () => klassen.alle(), k.id, 1, `Klasse „${k.name}“ nach unten`))
                       : null
                   }
                 />
@@ -242,10 +255,10 @@ export function Anlagearten() {
                           <Group gap="xs" justify="flex-end" wrap="nowrap">
                             <Pfeile
                               name={t.name}
-                              oben={ti > 0 ? () => los(() => reihenfolgeVerschieben(typen, typListe, ti, -1, `Typ „${t.name}“ nach oben`)) : null}
+                              oben={ti > 0 ? () => los(() => verschieben(typen, () => typen.alle({ wo: { klasse_id: k.id } }), t.id, -1, `Typ „${t.name}“ nach oben`)) : null}
                               unten={
                                 ti < typListe.length - 1
-                                  ? () => los(() => reihenfolgeVerschieben(typen, typListe, ti, 1, `Typ „${t.name}“ nach unten`))
+                                  ? () => los(() => verschieben(typen, () => typen.alle({ wo: { klasse_id: k.id } }), t.id, 1, `Typ „${t.name}“ nach unten`))
                                   : null
                               }
                             />
@@ -349,10 +362,10 @@ function Felder(props: {
                   <Group gap="xs" justify="flex-end" wrap="nowrap">
                     <Pfeile
                       name={f.name}
-                      oben={fi > 0 ? () => los(() => reihenfolgeVerschieben(feldDefinitionen, felder, fi, -1, `Feld „${f.name}“ nach oben`)) : null}
+                      oben={fi > 0 ? () => los(() => verschieben(feldDefinitionen, () => feldDefinitionen.alle({ wo: { typ_id: typ.id } }), f.id, -1, `Feld „${f.name}“ nach oben`)) : null}
                       unten={
                         fi < felder.length - 1
-                          ? () => los(() => reihenfolgeVerschieben(feldDefinitionen, felder, fi, 1, `Feld „${f.name}“ nach unten`))
+                          ? () => los(() => verschieben(feldDefinitionen, () => feldDefinitionen.alle({ wo: { typ_id: typ.id } }), f.id, 1, `Feld „${f.name}“ nach unten`))
                           : null
                       }
                     />
@@ -454,7 +467,13 @@ function KlasseDialog({ klasse, daten, schliessen }: { klasse: Klasse | null; da
           allowDeselect={false}
         />
         {topf === NEUER_TOPF && (
-          <TextInput label="Name des neuen Topfs" placeholder="z. B. Sachwerte" value={topfName} onChange={(e) => setTopfName(e.currentTarget.value)} />
+          <TextInput
+            label="Name des neuen Topfs"
+            description="Die Zielquote des Topfs stellst du später beim Rebalancing ein. Bis dahin steht sie auf 0 %."
+            placeholder="z. B. Sachwerte"
+            value={topfName}
+            onChange={(e) => setTopfName(e.currentTarget.value)}
+          />
         )}
         <Checkbox
           label="Das sind Schulden, z. B. ein Kredit"
@@ -522,6 +541,9 @@ function TypDialog({ klasse_id, typ, daten, schliessen }: { klasse_id: number; t
           onChange={(x) => x && setKlasse(x)}
           allowDeselect={false}
         />
+        {typ && (
+          <SeitenWechsel von={daten.klassen.find((k) => k.id === typ.klasse_id)} nach={daten.klassen.find((k) => String(k.id) === klasse)} />
+        )}
         {!typ && (
           <Select
             label="Vorlage"
@@ -647,6 +669,7 @@ function KlasseEntfernenDialog({ klasse, anzahl, daten, schliessen }: { klasse: 
             allowDeselect={false}
           />
         )}
+        {wohin === "klasse" && <SeitenWechsel von={klasse} nach={andere.find((k) => String(k.id) === ziel)} />}
         <Text c="dimmed">Du kannst alles im Papierkorb wieder zurückholen.</Text>
         <Fuss fehler={fehler} laeuft={laeuft} ok={ok} okText="Entfernen" schliessen={schliessen} />
       </Stack>
@@ -664,11 +687,17 @@ function TypEntfernenDialog({ typ, anzahl, daten, schliessen }: { typ: Typ; anza
   const [wohin, setWohin] = useState(passende.length ? "typ" : "papierkorb");
   const [ziel, setZiel] = useState<string | null>(passende[0] ? String(passende[0].id) : null);
   const klassenName = (id: number) => daten.klassen.find((k) => k.id === id)?.name ?? "";
+  const zielTyp = passende.find((t) => String(t.id) === ziel);
+  const ohneGegenstueck = zielTyp
+    ? feldZuordnung(
+        daten.felder.filter((f) => f.typ_id === typ.id),
+        daten.felder.filter((f) => f.typ_id === zielTyp.id),
+      ).ohneGegenstueck
+    : [];
 
   function ok() {
-    const z = passende.find((t) => String(t.id) === ziel);
-    if (wohin === "typ" && !z) return setFehler("Bitte wähle einen Typ.");
-    abschicken(() => typEntfernen(typ, wohin === "typ" && z ? z : "papierkorb"));
+    if (wohin === "typ" && !zielTyp) return setFehler("Bitte wähle einen Typ.");
+    abschicken(() => typEntfernen(typ, wohin === "typ" && zielTyp ? zielTyp : "papierkorb"));
   }
 
   return (
@@ -690,6 +719,16 @@ function TypEntfernenDialog({ typ, anzahl, daten, schliessen }: { typ: Typ; anza
             onChange={setZiel}
             allowDeselect={false}
           />
+        )}
+        {wohin === "typ" && zielTyp && (
+          <SeitenWechsel von={daten.klassen.find((k) => k.id === typ.klasse_id)} nach={daten.klassen.find((k) => k.id === zielTyp.klasse_id)} />
+        )}
+        {wohin === "typ" && ohneGegenstueck.length > 0 && (
+          <Alert color="orange">
+            Der Typ „{zielTyp?.name}“ hat kein passendes Feld für {ohneGegenstueck.map((f) => `„${f.name}“`).join(", ")}. Diese Angaben
+            bleiben gespeichert, sind bei den verschobenen Anlagen aber nicht mehr zu sehen. Leg vorher ein gleichnamiges Feld mit
+            derselben Art beim Ziel-Typ an, dann wandern sie mit.
+          </Alert>
         )}
         {passende.length === 0 && (
           <Text>Es gibt keinen anderen Typ mit der Eingabeart „{EINGABEART_NAMEN[typ.eingabeart]}“. Die Anlagen kommen deshalb mit in den Papierkorb.</Text>
