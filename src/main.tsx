@@ -7,6 +7,8 @@ import App from "./App";
 
 const theme = createTheme({
   primaryColor: "indigo",
+  // Stufe 8 statt 6: weiße Schrift auf Knöpfen mit 5,7:1 statt 4,3:1 (KAN-51)
+  primaryShade: 8,
   defaultRadius: "md",
   fontFamily: "'Segoe UI', system-ui, sans-serif",
   headings: { fontFamily: "'Segoe UI', system-ui, sans-serif" },

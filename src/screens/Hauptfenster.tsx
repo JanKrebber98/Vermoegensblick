@@ -30,7 +30,15 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
   const [ansicht, setAnsicht] = useState<Ansicht>({ reiter: "uebersicht" });
   const [codeFehlt, setCodeFehlt] = useState(false);
   const [meldung, setMeldung] = useState<{ farbe: string; text: string } | null>(null);
-  const { letzte } = useVerlauf();
+  const { letzte, stand, ereignis } = useVerlauf();
+  // Kurze Bestätigung ohne Dialog (KAN-49): nach jedem Speichern 2,5 s „✓ Gespeichert“.
+  const [bestaetigt, setBestaetigt] = useState(false);
+  useEffect(() => {
+    if (ereignis !== "gespeichert") return;
+    setBestaetigt(true);
+    const t = setTimeout(() => setBestaetigt(false), 2500);
+    return () => clearTimeout(t);
+  }, [stand, ereignis]);
   const schrift = useSchriftgroesse();
 
   // Nach dem Sperren lässt sich nichts mehr zurücknehmen.
@@ -75,7 +83,15 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
               <Button size="md" variant="default" disabled={!letzte} onClick={zuruecknehmen}>
                 Rückgängig
               </Button>
-              <Text size="xs" c="dimmed" truncate="end" maw={220}>{letzte ?? "nichts zum Zurücknehmen"}</Text>
+              {bestaetigt ? (
+                <Text size="xs" c="teal.9" fw={700} role="status">
+                  ✓ Gespeichert
+                </Text>
+              ) : (
+                <Text size="xs" c="dimmed" truncate="end" maw={220}>
+                  {letzte ?? "nichts zum Zurücknehmen"}
+                </Text>
+              )}
             </Stack>
             <Stack gap={0} align="center">
               <Group gap={4}>

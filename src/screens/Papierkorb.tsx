@@ -92,7 +92,7 @@ export function Papierkorb() {
                 <Table.Td>
                   {e.name}
                   {e.hinweis && (
-                    <Text size="sm" c="orange.8">
+                    <Text size="sm" fw={600}>
                       {e.hinweis}
                     </Text>
                   )}

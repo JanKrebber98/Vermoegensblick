@@ -26,13 +26,15 @@ export interface Verlauf {
   stand: number;
   /** Beschreibung der Änderung, die „Rückgängig“ zurücknehmen würde */
   letzte: string | null;
+  /** Was zuletzt passiert ist, z. B. für die kurze Bestätigung „Gespeichert“ */
+  ereignis: "gespeichert" | "zurueckgenommen" | "geleert" | null;
 }
 
 /** So viele Änderungen lassen sich nacheinander zurücknehmen. */
 export const MAX_RUECKGAENGIG = 50;
 
 let stapel: Eintrag[] = [];
-let verlauf: Verlauf = { stand: 0, letzte: null };
+let verlauf: Verlauf = { stand: 0, letzte: null, ereignis: null };
 /** Wird beim Leeren erhöht: Ergebnisse aus der Zeit davor kommen nicht mehr in den Verlauf. */
 let generation = 0;
 /** Alle Änderungen und Rückgängig laufen streng nacheinander (KAN-292). */
@@ -40,10 +42,11 @@ let warteschlange: Promise<unknown> = Promise.resolve();
 let rueckgaengigWartet = false;
 const hoerer = new Set<() => void>();
 
-function melden() {
+function melden(ereignis: Verlauf["ereignis"]) {
   verlauf = {
     stand: verlauf.stand + 1,
     letzte: stapel.length ? stapel[stapel.length - 1].beschreibung : null,
+    ereignis,
   };
   hoerer.forEach((h) => h());
 }
@@ -73,7 +76,7 @@ export function aendern(a: Aenderung | (() => Promise<Aenderung>)): Promise<Erge
       stapel.push({ beschreibung: aenderung.beschreibung, befehle: zurueck });
       if (stapel.length > MAX_RUECKGAENGIG) stapel.shift();
     }
-    melden();
+    melden("gespeichert");
     return ergebnisse;
   });
 }
@@ -102,7 +105,7 @@ export function rueckgaengig(): Promise<string | null> {
           `„${letzte.beschreibung}“ lässt sich nicht zurücknehmen und bleibt, wie sie ist (${e instanceof Error ? e.message : String(e)}).`,
         );
       } finally {
-        melden();
+        melden("zurueckgenommen");
       }
     } finally {
       rueckgaengigWartet = false;
@@ -114,7 +117,7 @@ export function rueckgaengig(): Promise<string | null> {
 export function verlaufLeeren() {
   generation++;
   stapel = [];
-  melden();
+  melden("geleert");
 }
 
 function abonnieren(h: () => void) {
