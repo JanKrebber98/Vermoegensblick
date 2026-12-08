@@ -44,6 +44,14 @@ describe("Dezimaltext", () => {
   });
 });
 
+describe("Dezimaltext nicht negativ (KAN-290)", () => {
+  it("lehnt negative Werte ab, wo sie nicht erlaubt sind", () => {
+    expect(() => schreib(spalte.dezimal(6, { nichtNegativ: true }), "-1", ORT)).toThrow("Wert ≥ 0");
+    expect(schreib(spalte.dezimal(6, { nichtNegativ: true }), "0", ORT)).toBe("0");
+    expect(schreib(spalte.dezimal(4), "-0.5", ORT)).toBe("-0.5");
+  });
+});
+
 describe("Datum", () => {
   it("nimmt nur gültige ISO-Daten", () => {
     expect(schreib(spalte.datum(), "2028-02-29", ORT)).toBe("2028-02-29");

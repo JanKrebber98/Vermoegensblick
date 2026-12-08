@@ -49,6 +49,13 @@ describe("Zeile → Objekt", () => {
     expect(fd.in_tabelle_zeigen).toBe(true);
   });
 
+  it("liefert ohne Typangabe die richtigen Feldtypen (KAN-290)", () => {
+    const k = ausZeile("konto", schemata.konto, { id: 1, profil_id: 1, bank: "B", name: "N", reihenfolge: 0, notiz: null, im_papierkorb: 0 });
+    const id: number = k.id;
+    const imPapierkorb: boolean = k.im_papierkorb;
+    expect([id, imPapierkorb]).toEqual([1, false]);
+  });
+
   it("meldet unerwartete Werte mit Tabelle und Spalte", () => {
     const kaputt = { id: 1, position_id: 1, datum: "2026-11-15", stueckzahl: "10", kurs: "10.5", betrag: 10.5, umrechnungskurs: null };
     expect(() => ausZeile("wertstand", schemata.wertstand, kaputt)).toThrow("wertstand.betrag: Betrag in ganzen Cent");
@@ -87,6 +94,27 @@ describe("Lesen", () => {
     const b = positionen.abfrageBefehl({ wo: { konto_id: 4 } });
     expect(b.sql).toContain("WHERE konto_id = ? AND im_papierkorb = 0");
     expect(b.params).toEqual([4]);
+  });
+
+  it("Filter auf leer wird zu IS NULL (KAN-290)", () => {
+    const b = konten.abfrageBefehl({ wo: { notiz: null } });
+    expect(b.sql).toContain("WHERE notiz IS NULL AND im_papierkorb = 0");
+    expect(b.params).toEqual([]);
+  });
+
+  it("Filter nach id ist erlaubt (KAN-290)", () => {
+    expect(positionen.abfrageBefehl({ wo: { id: 3 } }).params).toEqual([3]);
+  });
+
+  it("geerbte Objekt-Schlüssel sind keine Spalten (KAN-290)", () => {
+    expect(() => konten.abfrageBefehl({ wo: JSON.parse('{"toString":1}') })).toThrow("unbekannte Spalte toString");
+    expect(() => konten.aendern(1, JSON.parse('{"constructor":1}'))).toThrow("unbekannte Spalte constructor");
+  });
+
+  it("Feldwerte von Feldern im Papierkorb werden ausgefiltert (KAN-290)", async () => {
+    abfrage.mockResolvedValue([]);
+    await feldWerte.fuerPosition(7);
+    expect(abfrage.mock.calls[0][0]).toContain("im_papierkorb = 0");
   });
 
   it("Wertstände und Buchungen nach Datum und id, wie der Rechenkern es erwartet", () => {
@@ -154,6 +182,19 @@ describe("Schreiben", () => {
 
   it("Buchungen lassen sich endgültig entfernen", () => {
     expect(buchungen.entfernen(3)).toEqual({ sql: "DELETE FROM buchung WHERE id = ?", params: [3] });
+  });
+
+  it("lehnt negative Stückzahl und negativen Kurs ab (KAN-290)", () => {
+    expect(() =>
+      buchungen.anlegen({ position_id: 2, datum: "2026-11-30", art: "kauf", stueckzahl: "-5", betrag: 100 }),
+    ).toThrow("buchung.stueckzahl");
+    expect(() =>
+      wertstaende.anlegen({ position_id: 2, datum: "2026-11-30", stueckzahl: "5", kurs: "-1", betrag: null, umrechnungskurs: null }),
+    ).toThrow("wertstand.kurs");
+  });
+
+  it("ein negativer Zinssatz ist erlaubt", () => {
+    expect(positionen.aendern(1, { zinssatz: "-0.5" }).params).toEqual(["-0.5", 1]);
   });
 
   it("Feldwerte werden gesetzt oder überschrieben", () => {

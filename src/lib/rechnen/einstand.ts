@@ -7,11 +7,13 @@
 // Auszahlung der Differenz. Einstand ist dann immer Einzahlungen − Auszahlungen.
 import { Big, centZuEuro, type Dezimal, euroZuCent } from "./dezimal";
 
+export const BUCHUNGSARTEN = ["kauf", "verkauf", "einzahlung", "auszahlung"] as const;
+
 /** Eine Zeile aus `buchung`. Betrag in Cent, immer positiv. */
 export interface Buchung {
   /** ISO-Datum */
   datum: string;
-  art: "kauf" | "verkauf" | "einzahlung" | "auszahlung";
+  art: (typeof BUCHUNGSARTEN)[number];
   /** Dezimaltext, nur bei Kauf und Verkauf */
   stueckzahl: string | null;
   betrag: number;

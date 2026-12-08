@@ -4,11 +4,17 @@
 // (z. B. Wertstand + Buchung), geht gemeinsam an `speichern` und läuft dort als eine Transaktion.
 // Einträge im Papierkorb werden beim Lesen ausgefiltert, außer bei `mitPapierkorb: true`.
 import { type Befehl, db, type Ergebnis, type Param, type Zeile } from "../db";
-import type { Buchung } from "../rechnen/einstand";
-import type { Eingabeart, Wertstand } from "../rechnen/wert";
+import { type Buchung, BUCHUNGSARTEN } from "../rechnen/einstand";
+import { type Eingabeart, EINGABEARTEN, type Wertstand } from "../rechnen/wert";
 import { lies, schreib, type Spalte, spalte } from "./spalten";
 
 // ---------------------------------------------------------------- Typen
+
+// Erlaubte Werte: eine Quelle für Typ und Spaltenprüfung (KAN-290)
+export const ZAEHLT_ALS = ["vermoegen", "schuld"] as const;
+export const FELDARTEN = ["text", "zahl", "betrag", "prozent", "datum", "auswahl", "ja_nein"] as const;
+export const ERFASSUNGEN = ["einfach", "genau"] as const;
+export const ERTRAGSARTEN = ["dividende", "zinsen", "miete", "ausschuettung", "sonstiges"] as const;
 
 export interface Profil {
   id: number;
@@ -41,7 +47,7 @@ export interface Klasse {
   farbe: string;
   reihenfolge: number;
   topf_id: number | null;
-  zaehlt_als: "vermoegen" | "schuld";
+  zaehlt_als: (typeof ZAEHLT_ALS)[number];
   im_papierkorb: boolean;
 }
 
@@ -55,7 +61,7 @@ export interface Typ {
   im_papierkorb: boolean;
 }
 
-export type Feldart = "text" | "zahl" | "betrag" | "prozent" | "datum" | "auswahl" | "ja_nein";
+export type Feldart = (typeof FELDARTEN)[number];
 
 export interface FeldDefinition {
   id: number;
@@ -78,7 +84,7 @@ export interface Position {
   name: string;
   isin: string | null;
   waehrung: string;
-  erfassung: "einfach" | "genau";
+  erfassung: (typeof ERFASSUNGEN)[number];
   /** Prozent als Dezimaltext */
   zinssatz: string | null;
   beginn: string | null;
@@ -108,7 +114,7 @@ export interface Ertrag {
   id: number;
   position_id: number;
   datum: string;
-  art: "dividende" | "zinsen" | "miete" | "ausschuettung" | "sonstiges";
+  art: (typeof ERTRAGSARTEN)[number];
   /** Cent, brutto */
   betrag: number;
   steuer: number;
@@ -116,7 +122,9 @@ export interface Ertrag {
 
 // ---------------------------------------------------------------- Spalten je Tabelle
 
-type Schema<T> = { readonly [K in keyof T]-?: Spalte };
+/** Spalten einer Tabelle; `__zeile` trägt nur den Objekttyp, damit `ausZeile` ihn ohne Angabe kennt. */
+export type Schema<T> = { readonly [K in keyof T]-?: Spalte } & { readonly __zeile?: T };
+const schema = <T>(spalten: { readonly [K in keyof T]-?: Spalte }): Schema<T> => spalten as Schema<T>;
 
 const PROZENT = 4;
 const STUECK = 6;
@@ -124,8 +132,8 @@ const KURS = 4;
 const UMRECHNUNG = 8;
 
 export const schemata = {
-  profil: { id: spalte.id(), name: spalte.text(), reihenfolge: spalte.ganzzahl() } satisfies Schema<Profil>,
-  konto: {
+  profil: schema<Profil>({ id: spalte.id(), name: spalte.text(), reihenfolge: spalte.ganzzahl() }),
+  konto: schema<Konto>({
     id: spalte.id(),
     profil_id: spalte.ganzzahl(),
     bank: spalte.text(),
@@ -133,98 +141,106 @@ export const schemata = {
     reihenfolge: spalte.ganzzahl(),
     notiz: spalte.text(true),
     im_papierkorb: spalte.jaNein(),
-  } satisfies Schema<Konto>,
-  topf: {
+  }),
+  topf: schema<Topf>({
     id: spalte.id(),
     name: spalte.text(),
-    ziel_prozent: spalte.dezimal(PROZENT),
-    toleranz_prozent: spalte.dezimal(PROZENT),
+    ziel_prozent: spalte.dezimal(PROZENT, { nichtNegativ: true }),
+    toleranz_prozent: spalte.dezimal(PROZENT, { nichtNegativ: true }),
     reihenfolge: spalte.ganzzahl(),
-  } satisfies Schema<Topf>,
-  klasse: {
+  }),
+  klasse: schema<Klasse>({
     id: spalte.id(),
     name: spalte.text(),
     farbe: spalte.text(),
     reihenfolge: spalte.ganzzahl(),
     topf_id: spalte.ganzzahl(true),
-    zaehlt_als: spalte.auswahl("vermoegen", "schuld"),
+    zaehlt_als: spalte.auswahl(...ZAEHLT_ALS),
     im_papierkorb: spalte.jaNein(),
-  } satisfies Schema<Klasse>,
-  typ: {
+  }),
+  typ: schema<Typ>({
     id: spalte.id(),
     klasse_id: spalte.ganzzahl(),
     name: spalte.text(),
-    eingabeart: spalte.auswahl("stueck_kurs", "nennwert_kurs_prozent", "betrag_zins_laufzeit", "betrag_zins", "nur_betrag"),
+    eingabeart: spalte.auswahl(...EINGABEARTEN),
     vorlage: spalte.text(true),
     reihenfolge: spalte.ganzzahl(),
     im_papierkorb: spalte.jaNein(),
-  } satisfies Schema<Typ>,
-  feld_definition: {
+  }),
+  feld_definition: schema<FeldDefinition>({
     id: spalte.id(),
     typ_id: spalte.ganzzahl(),
     schluessel: spalte.text(true),
     name: spalte.text(),
-    feldart: spalte.auswahl("text", "zahl", "betrag", "prozent", "datum", "auswahl", "ja_nein"),
+    feldart: spalte.auswahl(...FELDARTEN),
     auswahlwerte: spalte.liste(true),
     in_tabelle_zeigen: spalte.jaNein(),
     reihenfolge: spalte.ganzzahl(),
     im_papierkorb: spalte.jaNein(),
-  } satisfies Schema<FeldDefinition>,
-  position: {
+  }),
+  position: schema<Position>({
     id: spalte.id(),
     konto_id: spalte.ganzzahl(),
     typ_id: spalte.ganzzahl(),
     name: spalte.text(),
     isin: spalte.text(true),
     waehrung: spalte.text(),
-    erfassung: spalte.auswahl("einfach", "genau"),
-    zinssatz: spalte.dezimal(PROZENT, true),
+    erfassung: spalte.auswahl(...ERFASSUNGEN),
+    // negativer Zins ist möglich
+    zinssatz: spalte.dezimal(PROZENT, { leer: true }),
     beginn: spalte.datum(true),
     faellig_am: spalte.datum(true),
     notiz: spalte.text(true),
     reihenfolge: spalte.ganzzahl(),
     im_papierkorb: spalte.jaNein(),
-  } satisfies Schema<Position>,
-  feld_wert: {
+  }),
+  feld_wert: schema<FeldWert>({
     position_id: spalte.ganzzahl(),
     feld_id: spalte.ganzzahl(),
     wert: spalte.text(true),
-  } satisfies Schema<FeldWert>,
-  wertstand: {
+  }),
+  wertstand: schema<WertstandZeile>({
     id: spalte.id(),
     position_id: spalte.ganzzahl(),
     datum: spalte.datum(),
-    stueckzahl: spalte.dezimal(STUECK, true),
-    kurs: spalte.dezimal(KURS, true),
+    stueckzahl: spalte.dezimal(STUECK, { leer: true, nichtNegativ: true }),
+    kurs: spalte.dezimal(KURS, { leer: true, nichtNegativ: true }),
     betrag: spalte.cent({ leer: true }),
-    umrechnungskurs: spalte.dezimal(UMRECHNUNG, true),
-  } satisfies Schema<WertstandZeile>,
-  buchung: {
+    umrechnungskurs: spalte.dezimal(UMRECHNUNG, { leer: true, nichtNegativ: true }),
+  }),
+  buchung: schema<BuchungZeile>({
     id: spalte.id(),
     position_id: spalte.ganzzahl(),
     datum: spalte.datum(),
-    art: spalte.auswahl("kauf", "verkauf", "einzahlung", "auszahlung"),
-    stueckzahl: spalte.dezimal(STUECK, true),
+    art: spalte.auswahl(...BUCHUNGSARTEN),
+    stueckzahl: spalte.dezimal(STUECK, { leer: true, nichtNegativ: true }),
     betrag: spalte.cent({ nichtNegativ: true }),
-  } satisfies Schema<BuchungZeile>,
-  ertrag: {
+  }),
+  ertrag: schema<Ertrag>({
     id: spalte.id(),
     position_id: spalte.ganzzahl(),
     datum: spalte.datum(),
-    art: spalte.auswahl("dividende", "zinsen", "miete", "ausschuettung", "sonstiges"),
+    art: spalte.auswahl(...ERTRAGSARTEN),
     betrag: spalte.cent({ nichtNegativ: true }),
     steuer: spalte.cent({ nichtNegativ: true }),
-  } satisfies Schema<Ertrag>,
+  }),
 };
 
 // ---------------------------------------------------------------- Umwandlung Zeile ↔ Objekt
 
 export function ausZeile<T>(tabelle: string, schema: Schema<T>, zeile: Zeile): T {
+  const spalten = schema as unknown as Record<string, Spalte>;
   const objekt: Record<string, unknown> = {};
-  for (const name of Object.keys(schema) as (keyof T & string)[]) {
-    objekt[name] = lies(schema[name], zeile[name], `${tabelle}.${name}`);
+  for (const name of Object.keys(spalten)) {
+    objekt[name] = lies(spalten[name], zeile[name], `${tabelle}.${name}`);
   }
   return objekt as T;
+}
+
+/** Spalte zu einem Namen; nur eigene Schlüssel, damit z. B. „toString“ keine Spalte ist (KAN-290). */
+function spalteZu<T>(tabelle: string, schema: Schema<T>, name: string): Spalte {
+  if (!Object.prototype.hasOwnProperty.call(schema, name)) throw new Error(`${tabelle}: unbekannte Spalte ${name}`);
+  return (schema as unknown as Record<string, Spalte>)[name];
 }
 
 /** Spalten und Parameter für die angegebenen Felder; unbekannte Felder sind ein Fehler. */
@@ -232,8 +248,7 @@ function zuParams<T>(tabelle: string, schema: Schema<T>, werte: Partial<T>): { s
   const spalten: string[] = [];
   const params: Param[] = [];
   for (const [name, wert] of Object.entries(werte)) {
-    const s = (schema as Record<string, Spalte>)[name];
-    if (!s) throw new Error(`${tabelle}: unbekannte Spalte ${name}`);
+    const s = spalteZu(tabelle, schema, name);
     if (s.art === "id") throw new Error(`${tabelle}.${name}: die id wird nicht geschrieben`);
     if (wert === undefined) continue;
     spalten.push(name);
@@ -257,8 +272,19 @@ function tabelle<T extends { id: number }>(name: string, schema: Schema<T>, ordn
   const spaltenListe = Object.keys(schema).join(", ");
 
   function abfrageBefehl({ wo = {}, mitPapierkorb = false }: Lesen<T> = {}): Befehl {
-    const { spalten, params } = zuParams(name, schema, wo);
-    const bedingungen = spalten.map((s) => `${s} = ?`);
+    // Filter: Wert als Parameter, leer als IS NULL; auch nach id (KAN-290)
+    const bedingungen: string[] = [];
+    const params: Param[] = [];
+    for (const [spaltenname, wert] of Object.entries(wo)) {
+      if (wert === undefined) continue;
+      const s = spalteZu(name, schema, spaltenname);
+      if (wert === null) {
+        bedingungen.push(`${spaltenname} IS NULL`);
+        continue;
+      }
+      bedingungen.push(`${spaltenname} = ?`);
+      params.push(schreib(s, wert, `${name}.${spaltenname}`));
+    }
     if (papierkorb && !mitPapierkorb) bedingungen.push("im_papierkorb = 0");
     const where = bedingungen.length ? ` WHERE ${bedingungen.join(" AND ")}` : "";
     return { sql: `SELECT ${spaltenListe} FROM ${name}${where} ORDER BY ${ordnung}`, params };
@@ -324,9 +350,14 @@ export const ertraege = ohnePapierkorb<Ertrag>("ertrag", schemata.ertrag, "datum
 // Einstellungen: siehe ../einstellungen.ts
 
 export const feldWerte = {
-  async fuerPosition(positionId: number): Promise<FeldWert[]> {
-    const zeilen = await db.abfrage("SELECT position_id, feld_id, wert FROM feld_wert WHERE position_id = ?", [positionId]);
-    return zeilen.map((z) => ausZeile<FeldWert>("feld_wert", schemata.feld_wert, z));
+  /** Werte der Felder einer Position; Felder im Papierkorb nur bei `mitPapierkorb: true` (KAN-290). */
+  async fuerPosition(positionId: number, { mitPapierkorb = false }: { mitPapierkorb?: boolean } = {}): Promise<FeldWert[]> {
+    const zeilen = await db.abfrage(
+      "SELECT fw.position_id, fw.feld_id, fw.wert FROM feld_wert fw JOIN feld_definition fd ON fd.id = fw.feld_id " +
+        `WHERE fw.position_id = ?${mitPapierkorb ? "" : " AND fd.im_papierkorb = 0"} ORDER BY fd.reihenfolge, fd.id`,
+      [positionId],
+    );
+    return zeilen.map((z) => ausZeile("feld_wert", schemata.feld_wert, z));
   },
   setzen(fw: FeldWert): Befehl {
     // Parameter fest in der Spaltenreihenfolge des SQL, nicht in der des Objekts (KAN-289)

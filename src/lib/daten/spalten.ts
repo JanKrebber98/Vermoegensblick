@@ -10,7 +10,7 @@ export type Spalte =
   | { art: "ganzzahl"; leer?: boolean }
   | { art: "cent"; leer?: boolean; nichtNegativ?: boolean }
   | { art: "text"; leer?: boolean }
-  | { art: "dezimal"; stellen: number; leer?: boolean }
+  | { art: "dezimal"; stellen: number; leer?: boolean; nichtNegativ?: boolean }
   | { art: "datum"; leer?: boolean }
   | { art: "ja_nein" }
   | { art: "auswahl"; werte: readonly string[] }
@@ -21,7 +21,7 @@ export const spalte = {
   ganzzahl: (leer = false): Spalte => ({ art: "ganzzahl", leer }),
   cent: (o: { leer?: boolean; nichtNegativ?: boolean } = {}): Spalte => ({ art: "cent", ...o }),
   text: (leer = false): Spalte => ({ art: "text", leer }),
-  dezimal: (stellen: number, leer = false): Spalte => ({ art: "dezimal", stellen, leer }),
+  dezimal: (stellen: number, o: { leer?: boolean; nichtNegativ?: boolean } = {}): Spalte => ({ art: "dezimal", stellen, ...o }),
   datum: (leer = false): Spalte => ({ art: "datum", leer }),
   jaNein: (): Spalte => ({ art: "ja_nein" }),
   auswahl: (...werte: string[]): Spalte => ({ art: "auswahl", werte }),
@@ -63,6 +63,7 @@ function pruefe(s: Spalte, wert: unknown, ort: string): void {
       if (typeof wert !== "string" || !DEZIMAL.test(wert)) throw fehler(ort, "Dezimaltext wie 3.452118", wert);
       const nachkomma = wert.includes(".") ? wert.split(".")[1].length : 0;
       if (nachkomma > s.stellen) throw fehler(ort, `höchstens ${s.stellen} Nachkommastellen`, wert);
+      if (s.nichtNegativ && wert.startsWith("-")) throw fehler(ort, "Wert ≥ 0", wert);
       return;
     }
     case "datum":
@@ -76,6 +77,11 @@ function pruefe(s: Spalte, wert: unknown, ort: string): void {
     case "liste":
       if (!Array.isArray(wert) || !wert.every((w) => typeof w === "string")) throw fehler(ort, "Liste von Texten", wert);
       return;
+    default: {
+      // Unbekannte Spaltenart: nie still durchlassen (KAN-290)
+      const unbekannt: never = s;
+      throw new Error(`${ort}: unbekannte Spaltenart ${JSON.stringify(unbekannt)}`);
+    }
   }
 }
 
