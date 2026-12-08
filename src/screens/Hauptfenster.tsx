@@ -34,7 +34,11 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
   // Kurze Bestätigung ohne Dialog (KAN-49): nach jedem Speichern 2,5 s „✓ Gespeichert“.
   const [bestaetigt, setBestaetigt] = useState(false);
   useEffect(() => {
-    if (ereignis !== "gespeichert") return;
+    // Rückgängig oder Sperren direkt danach: Bestätigung sofort weg (KAN-293)
+    if (ereignis !== "gespeichert") {
+      setBestaetigt(false);
+      return;
+    }
     setBestaetigt(true);
     const t = setTimeout(() => setBestaetigt(false), 2500);
     return () => clearTimeout(t);
