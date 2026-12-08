@@ -92,7 +92,6 @@ describe("leseStueckzahl", () => {
   it("liefert Dezimaltext mit Punkt", () => {
     expect(wert(leseStueckzahl("3,452118"))).toBe("3.452118");
     expect(wert(leseStueckzahl("150"))).toBe("150");
-    expect(wert(leseStueckzahl("1.500"))).toBe("1500");
     expect(wert(leseStueckzahl("10,500"))).toBe("10.5");
   });
 
@@ -104,6 +103,17 @@ describe("leseStueckzahl", () => {
 
   it("zählt Nullen am Ende nicht als Nachkommastellen", () => {
     expect(wert(leseStueckzahl("1,1234560"))).toBe("1.123456");
+  });
+
+  it("fragt bei „3.452“ nach, statt still 3452 daraus zu machen (KAN-286)", () => {
+    const e = leseStueckzahl("3.452");
+    expect(e.ok).toBe(false);
+    if (!e.ok) expect(e.fehler).toBe("Bitte schreib die Zahl mit Komma, z. B. 3,452.");
+  });
+
+  it("versteht eindeutige Tausenderpunkte weiterhin", () => {
+    expect(wert(leseStueckzahl("1.500,5"))).toBe("1500.5");
+    expect(wert(leseStueckzahl("1.234.567"))).toBe("1234567");
   });
 
   it("lehnt negative Stückzahlen ab", () => {
@@ -124,6 +134,10 @@ describe("leseKurs", () => {
     if (!e.ok) expect(e.fehler).toBe("Höchstens 4 Stellen nach dem Komma.");
   });
 
+  it("fragt bei „12.345“ nach (KAN-286)", () => {
+    expect(leseKurs("12.345").ok).toBe(false);
+  });
+
   it("lehnt negative Kurse ab", () => {
     expect(leseKurs("-1").ok).toBe(false);
   });
@@ -134,11 +148,15 @@ describe("leseDatum", () => {
     ["15.03.2027", "2027-03-15"],
     ["5.3.2027", "2027-03-05"],
     ["15.03.27", "2027-03-15"],
+    ["01.01.95", "1995-01-01"],
+    ["01.01.36", "2036-01-01"],
+    ["01.01.37", "1937-01-01"],
     [" 01.01.2026 ", "2026-01-01"],
     ["2027-03-15", "2027-03-15"],
     ["29.02.2028", "2028-02-29"],
   ])("%s → %s", (eingabe, iso) => {
-    expect(wert(leseDatum(eingabe))).toBe(iso);
+    // zweistellige Jahre: bis 10 Jahre nach „heute“ 20xx, sonst 19xx (KAN-286)
+    expect(wert(leseDatum(eingabe, "2026-12-08"))).toBe(iso);
   });
 
   it.each(["", "31.02.2027", "29.02.2027", "32.01.2027", "15.13.2027", "15.03.", "15/03/2027", "2027-02-30", "1.1.1"])(
