@@ -1,7 +1,7 @@
 // Neue Anlage anlegen (KAN-27): wenige Fragen nacheinander, je Frage nur, was zur Art passt.
 // 1. Welche Art? 2. Bei welcher Bank? 3. Wie heißt sie? 4. Wie viel? 5. Nur Wertpapiere: einfach oder
 // genau? Danach freiwillig die Felder des Typs. Gespeichert wird erst am Ende, als eine Änderung.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Button,
@@ -93,10 +93,14 @@ export function NeueAnlage({ fertig }: { fertig: () => void }) {
   const [laeuft, setLaeuft] = useState(false);
   const [gespeichert, setGespeichert] = useState<string | null>(null);
 
-  const laden = () =>
-    Promise.all([klassenTabelle.alle(), typenTabelle.alle(), kontenTabelle.alle(), profileTabelle.alle()])
-      .then(([klassen, typen, konten, profile]) => setDaten({ klassen, typen, konten, profile }))
-      .catch((x) => setMeldung(fehlertext(x)));
+  // Nur die zuletzt gestartete Ladung gilt: eine ältere, später fertige darf sie nicht überschreiben.
+  const ladung = useRef(0);
+  const laden = () => {
+    const nr = ++ladung.current;
+    return Promise.all([klassenTabelle.alle(), typenTabelle.alle(), kontenTabelle.alle(), profileTabelle.alle()])
+      .then(([klassen, typen, konten, profile]) => nr === ladung.current && setDaten({ klassen, typen, konten, profile }))
+      .catch((x) => nr === ladung.current && setMeldung(fehlertext(x)));
+  };
   // Nach jeder Änderung und jedem Rückgängig neu laden (KAN-296): ein zurückgenommenes Konto
   // darf nicht gewählt bleiben.
   const { stand } = useVerlauf();
