@@ -10,4 +10,5 @@ if (process.platform === "win32" && /^[a-z]:/.test(ordner)) ordner = ordner[0].t
 
 const vitest = path.join(ordner, "node_modules", "vitest", "vitest.mjs");
 const lauf = spawnSync(process.execPath, [vitest, ...process.argv.slice(2)], { cwd: ordner, stdio: "inherit" });
+if (lauf.error) console.error("Vitest ließ sich nicht starten:", lauf.error.message);
 process.exit(lauf.status ?? 1);

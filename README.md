@@ -28,8 +28,14 @@ Phase 1 (Grundgerüst):
 npm install
 npm run tauri dev       # Entwicklung; Daten landen in src-tauri/target/debug/Daten
 cd src-tauri; cargo test  # Rust-Tests (Schlüssel, Datenbank, Sicherungen, SQLCipher)
+npm test                # Vitest: Rechenkern und Datenzugriff
+npx tsc --noEmit        # Typprüfung
 npm run tauri build     # erzeugt src-tauri/target/release/Vermögensblick.exe
 ```
+
+Vitest immer über `npm test` starten (Einzeldatei: `npm test -- src/lib/…test.ts`), nicht direkt
+mit `npx vitest`: Unter Windows lädt sich Vitest sonst je nach Schreibweise des Laufwerks (`c:` statt
+`C:`) doppelt und meldet „no tests“ (KAN-291). `scripts/vitest.mjs` gleicht das aus.
 
 Mit der Umgebungsvariable `VERMOEGENSBLICK_DATEN` lässt sich ein anderer Daten-Ordner
 wählen, z. B. für eine Beispiel-Datenbank.
