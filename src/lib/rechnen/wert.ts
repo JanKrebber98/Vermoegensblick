@@ -48,16 +48,18 @@ function wertInWaehrung(art: Eingabeart, s: Wertstand): Dezimal | null {
   }
 }
 
+/** Wert eines einzelnen Wertstands in Euro; `null`, wenn eine nötige Angabe fehlt. */
+export function wertVonStand(art: Eingabeart, waehrung: string, s: Wertstand): Dezimal | null {
+  const wert = wertInWaehrung(art, s);
+  if (wert === null) return null;
+  if (waehrung === "EUR") return wert;
+  return s.umrechnungskurs === null ? null : wert.times(s.umrechnungskurs);
+}
+
 export function wertAm(art: Eingabeart, waehrung: string, staende: readonly Wertstand[], stichtag: string): Wert {
   const s = massgeblicherStand(staende, stichtag);
   if (s === null) return { erfasst: false, grund: "kein_wertstand" };
-
-  let wert = wertInWaehrung(art, s);
-  if (wert === null) return { erfasst: false, grund: "angabe_fehlt" };
-
-  if (waehrung !== "EUR") {
-    if (s.umrechnungskurs === null) return { erfasst: false, grund: "angabe_fehlt" };
-    wert = wert.times(s.umrechnungskurs);
-  }
-  return { erfasst: true, euro: wert, datum: s.datum };
+  const euro = wertVonStand(art, waehrung, s);
+  if (euro === null) return { erfasst: false, grund: "angabe_fehlt" };
+  return { erfasst: true, euro, datum: s.datum };
 }
