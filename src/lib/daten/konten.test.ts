@@ -30,21 +30,25 @@ describe("Konten (KAN-26)", () => {
   });
 
   it("Entfernen mit Ziel-Konto: die Anlagen wandern mit, Rückgängig holt sie zurück", async () => {
-    abfrage.mockResolvedValueOnce([{ id: 30 }, { id: 31 }]);
+    // Im Ziel-Konto liegen schon Anlagen bis Reihenfolge 6: die verschobenen kommen dahinter (KAN-295).
+    abfrage.mockResolvedValueOnce([{ id: 31, reihenfolge: 0 }, { id: 30, reihenfolge: 3 }]).mockResolvedValueOnce([{ naechste: 7 }]);
     await aendern(k.kontoEntfernen(DEPOT, { konto_id: 5 }));
+    const sql = "UPDATE position SET konto_id = ?, reihenfolge = ? WHERE id = ?";
     expect(letzteBefehle()).toEqual([
-      { sql: "UPDATE position SET konto_id = ? WHERE id IN (?, ?)", params: [5, 30, 31] },
+      { sql, params: [5, 7, 31] },
+      { sql, params: [5, 8, 30] },
       { sql: "UPDATE konto SET im_papierkorb = ? WHERE id = ?", params: [1, 4] },
     ]);
     await rueckgaengig();
     expect(letzteBefehle()).toEqual([
       { sql: "UPDATE konto SET im_papierkorb = ? WHERE id = ?", params: [0, 4] },
-      { sql: "UPDATE position SET konto_id = ? WHERE id IN (?, ?)", params: [4, 30, 31] },
+      { sql, params: [4, 0, 31] },
+      { sql, params: [4, 3, 30] },
     ]);
   });
 
   it("Entfernen in den Papierkorb: die Anlagen kommen mit ihrer Historie mit", async () => {
-    abfrage.mockResolvedValueOnce([{ id: 30 }]);
+    abfrage.mockResolvedValueOnce([{ id: 30, reihenfolge: 0 }]);
     await aendern(k.kontoEntfernen(DEPOT, "papierkorb"));
     expect(letzteBefehle()[0]).toEqual({ sql: "UPDATE position SET im_papierkorb = ? WHERE id IN (?)", params: [1, 30] });
   });
