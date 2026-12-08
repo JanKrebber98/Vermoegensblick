@@ -19,7 +19,7 @@ export interface Bilanz {
 }
 
 export interface Gruppe extends Bilanz {
-  /** Vermögen der Gruppe ÷ Gesamtvermögen × 100; `null` ohne Vermögen in Gruppe oder gesamt */
+  /** Vermögen der Gruppe ÷ Gesamtvermögen × 100; `null`, wenn Gruppe oder Gesamt ≤ 0 */
   anteil: Dezimal | null;
 }
 
@@ -48,7 +48,8 @@ export function nachGruppe<T extends Posten, K>(posten: readonly T[], gruppe: (p
   const ergebnis = new Map<K, Gruppe>();
   for (const [k, liste] of listen) {
     const b = bilanz(liste);
-    const anteil = gesamt.eq(0) || b.vermoegen.eq(0) ? null : b.vermoegen.div(gesamt).times(100);
+    // Bei Gesamt oder Gruppe ≤ 0 (z. B. überzogenes Konto ohne Schuld-Klasse) ergibt ein Anteil keinen Sinn
+    const anteil = gesamt.lte(0) || b.vermoegen.lte(0) ? null : b.vermoegen.div(gesamt).times(100);
     ergebnis.set(k, { ...b, anteil });
   }
   return ergebnis;

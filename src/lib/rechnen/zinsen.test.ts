@@ -41,6 +41,10 @@ describe("festgeldZinsen", () => {
     expect(festgeldZinsen(festgeld, "2025-12-01")?.bisHeute.toString()).toBe("0");
   });
 
+  it("Fälligkeit vor Beginn: nicht berechenbar statt negativer Zinsen (KAN-287)", () => {
+    expect(festgeldZinsen({ ...festgeld, faelligAm: "2025-06-01" }, "2026-07-02")).toBeNull();
+  });
+
   it("ohne Zinssatz, Beginn oder Fälligkeit: nicht berechenbar", () => {
     expect(festgeldZinsen({ ...festgeld, zinssatz: null }, "2026-07-02")).toBeNull();
     expect(festgeldZinsen({ ...festgeld, beginn: null }, "2026-07-02")).toBeNull();

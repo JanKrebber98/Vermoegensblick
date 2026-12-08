@@ -19,7 +19,7 @@ export interface Buchung {
 
 export type Einstand =
   | { ok: true; einstand: Dezimal; stueck: Dezimal; realisiert: Dezimal }
-  | { ok: false; fehler: "mehr_verkauft_als_vorhanden" | "stueckzahl_fehlt" };
+  | { ok: false; fehler: "mehr_verkauft_als_vorhanden" | "stueckzahl_fehlt" | "betrag_negativ" };
 
 /** Buchungen bis einschließlich Stichtag, nach Datum; am selben Tag in Listenreihenfolge (nach id). */
 export function einstandAm(buchungen: readonly Buchung[], stichtag: string): Einstand {
@@ -34,6 +34,8 @@ export function einstandAm(buchungen: readonly Buchung[], stichtag: string): Ein
   let realisiert = Big(0);
 
   for (const b of geordnet) {
+    // Die Richtung steckt in der Art; ein negativer Betrag würde sie umdrehen
+    if (b.betrag < 0) return { ok: false, fehler: "betrag_negativ" };
     const betrag = centZuEuro(b.betrag);
     switch (b.art) {
       case "einzahlung":

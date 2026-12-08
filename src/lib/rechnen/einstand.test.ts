@@ -61,6 +61,10 @@ describe("einstandAm: genauer Weg (Käufe und Verkäufe)", () => {
     expect(e).toEqual({ ok: false, fehler: "mehr_verkauft_als_vorhanden" });
   });
 
+  it("lehnt negative Beträge ab, Beträge sind immer positiv (KAN-287)", () => {
+    expect(einstandAm([b("2026-01-10", "einzahlung", -100)], "2026-12-31")).toEqual({ ok: false, fehler: "betrag_negativ" });
+  });
+
   it("lehnt Kauf oder Verkauf ohne Stückzahl ab", () => {
     expect(einstandAm([b("2026-01-10", "kauf", 100000)], "2026-12-31")).toEqual({ ok: false, fehler: "stueckzahl_fehlt" });
   });
