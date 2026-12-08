@@ -29,6 +29,7 @@ export const FACHWOERTER = {
   thesaurierend: "Thesaurierend heißt: Der Fonds zahlt Erträge nicht aus, sondern legt sie gleich wieder an.",
   ausschuettend: "Ausschüttend heißt: Der Fonds zahlt Erträge regelmäßig auf dein Konto aus.",
   faelligkeit: "Am Fälligkeitstag endet ein Festgeld, und du bekommst Betrag und Zinsen zurück.",
+  umrechnungskurs: "Der Umrechnungskurs sagt, wie viel Euro eine Einheit der fremden Währung wert ist, z. B. 1 US-Dollar = 0,92 €.",
   freistellungsauftrag:
     "Mit einem Freistellungsauftrag sagst du der Bank, bis zu welchem Betrag sie keine Steuer auf deine Erträge abziehen soll.",
   sparerpauschbetrag: "Der Sparerpauschbetrag ist der Betrag an Erträgen im Jahr, auf den du keine Steuer zahlst.",

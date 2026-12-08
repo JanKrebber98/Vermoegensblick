@@ -21,6 +21,7 @@ const MIGRATIONEN: &[&str] = &[
     include_str!("../migrations/0001_schema.sql"),
     include_str!("../migrations/0002_startvorschlaege.sql"),
     include_str!("../migrations/0003_vorlagen_felder.sql"),
+    include_str!("../migrations/0004_position_beendet.sql"),
 ];
 
 /// Ab diesem Alter legt der Start eine neue automatische Sicherung an.
