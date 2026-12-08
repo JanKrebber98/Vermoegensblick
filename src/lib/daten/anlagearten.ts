@@ -89,14 +89,14 @@ export interface NeueKlasse {
   name: string;
   farbe: string;
   zaehlt_als: Klasse["zaehlt_als"];
-  /** vorhandener Topf oder ein neuer mit diesem Namen */
-  topf: number | { neu: string };
+  /** vorhandener Topf, ein neuer mit diesem Namen oder keiner (zählt nicht beim Rebalancing) */
+  topf: number | { neu: string } | null;
   reihenfolge: number;
 }
 
 export function klasseAnlegen(k: NeueKlasse): Aenderung {
   const beschreibung = `Klasse „${k.name}“ angelegt`;
-  if (typeof k.topf === "number") {
+  if (k.topf === null || typeof k.topf === "number") {
     return neuAnlegen(klassen, { name: k.name, farbe: k.farbe, reihenfolge: k.reihenfolge, topf_id: k.topf, zaehlt_als: k.zaehlt_als }, beschreibung);
   }
   // Neuer Topf und Klasse in einer Transaktion; die Klasse bekommt die id des gerade angelegten Topfs.

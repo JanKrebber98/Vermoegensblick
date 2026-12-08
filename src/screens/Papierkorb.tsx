@@ -27,36 +27,53 @@ export function Papierkorb() {
   useEffect(() => {
     let aktiv = true;
     Promise.all([
-      // Eine Anlage ist erst wieder zu sehen, wenn auch ihr Konto und ihr Typ zurückgeholt sind (KAN-292).
-      Promise.all([
-        positionen.alle(NUR_PAPIERKORB),
-        konten.alle(NUR_PAPIERKORB),
-        typen.alle(NUR_PAPIERKORB),
-      ]).then(([l, k, t]) =>
-        l.map((p) => {
+      positionen.alle(NUR_PAPIERKORB),
+      konten.alle(NUR_PAPIERKORB),
+      klassen.alle(NUR_PAPIERKORB),
+      // Alle Typen (auch sichtbare): eine sichtbare Anlage ist unsichtbar, wenn die Klasse ihres Typs fehlt.
+      typen.alle({ mitPapierkorb: true }),
+      feldDefinitionen.alle(NUR_PAPIERKORB),
+    ]).then(([anlagen, k, kl, alleTypen, felder]) => {
+      // Ein Eintrag ist erst wieder zu sehen, wenn auch alles darüber zurückgeholt ist (KAN-292, KAN-25).
+      const typWeg = (id: number) => alleTypen.find((t) => t.id === id && t.im_papierkorb);
+      const klasseZuTyp = (id: number) => kl.find((x) => x.id === alleTypen.find((t) => t.id === id)?.klasse_id);
+      const hinweis = (fehlt: (string | false | undefined)[], was: string) => {
+        const liste = fehlt.filter(Boolean);
+        return liste.length ? `Hol auch ${liste.join(" und ")} zurück, sonst bleibt ${was} unsichtbar.` : undefined;
+      };
+      return [
+        ...anlagen.map((p) => {
           const kontoWeg = k.find((x) => x.id === p.konto_id);
-          const typWeg = t.find((x) => x.id === p.typ_id);
-          const fehlt = [kontoWeg && `das Konto „${kontoWeg.bank} – ${kontoWeg.name}“`, typWeg && `den Typ „${typWeg.name}“`].filter(Boolean);
+          const t = typWeg(p.typ_id);
+          const klasseWeg = klasseZuTyp(p.typ_id);
           return {
             tab: positionen,
             id: p.id,
             art: "Anlage",
             name: p.name,
-            hinweis: fehlt.length ? `Hol auch ${fehlt.join(" und ")} zurück, sonst bleibt die Anlage unsichtbar.` : undefined,
+            hinweis: hinweis(
+              [kontoWeg && `das Konto „${kontoWeg.bank} – ${kontoWeg.name}“`, t && `den Typ „${t.name}“`, klasseWeg && `die Klasse „${klasseWeg.name}“`],
+              "die Anlage",
+            ),
           };
         }),
-      ),
-      konten.alle(NUR_PAPIERKORB).then((l) => l.map((k) => ({ tab: konten, id: k.id, art: "Konto", name: `${k.bank} – ${k.name}` }))),
-      klassen.alle(NUR_PAPIERKORB).then((l) => l.map((k) => ({ tab: klassen, id: k.id, art: "Klasse", name: k.name }))),
-      typen.alle(NUR_PAPIERKORB).then((l) => l.map((t) => ({ tab: typen, id: t.id, art: "Typ", name: t.name }))),
-      feldDefinitionen
-        .alle(NUR_PAPIERKORB)
-        .then((l) => l.map((f) => ({ tab: feldDefinitionen, id: f.id, art: "Feld", name: f.name }))),
-    ])
+        ...k.map((x) => ({ tab: konten, id: x.id, art: "Konto", name: `${x.bank} – ${x.name}` })),
+        ...kl.map((x) => ({ tab: klassen, id: x.id, art: "Klasse", name: x.name })),
+        ...alleTypen
+          .filter((t) => t.im_papierkorb)
+          .map((t) => {
+            const klasseWeg = klasseZuTyp(t.id);
+            return { tab: typen, id: t.id, art: "Typ", name: t.name, hinweis: hinweis([klasseWeg && `die Klasse „${klasseWeg.name}“`], "der Typ") };
+          }),
+        ...felder.map((f) => {
+          const t = typWeg(f.typ_id);
+          return { tab: feldDefinitionen, id: f.id, art: "Feld", name: f.name, hinweis: hinweis([t && `den Typ „${t.name}“`], "das Feld") };
+        }),
+      ];
+    })
       .then((teile) => {
         if (!aktiv) return;
-        const liste = teile.flat() as Eintrag[];
-        setEintraege(liste);
+        setEintraege(teile as Eintrag[]);
       })
       .catch((e) => aktiv && setFehler(fehlertext(e)));
     return () => {

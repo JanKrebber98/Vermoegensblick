@@ -62,6 +62,13 @@ describe("Klassen (KAN-40)", () => {
     ]);
   });
 
+  it("neue Klasse ohne Topf (zählt nicht beim Rebalancing)", () => {
+    const x = a.klasseAnlegen({ name: "Kredit", farbe: "#fa5252", zaehlt_als: "schuld", topf: null, reihenfolge: 0 });
+    expect(x.befehle).toEqual([
+      { sql: "INSERT INTO klasse (name, farbe, reihenfolge, topf_id, zaehlt_als) VALUES (?, ?, ?, ?, ?)", params: ["Kredit", "#fa5252", 0, null, "schuld"] },
+    ]);
+  });
+
   it("neue Klasse mit eigenem Topf in einer Transaktion; Rückgängig entfernt beide", async () => {
     ausfuehren.mockResolvedValueOnce([{ aenderungen: 1, letzte_id: 7 }, { aenderungen: 1, letzte_id: 9 }]);
     await aendern(a.klasseAnlegen({ name: "Kredit", farbe: "#fa5252", zaehlt_als: "schuld", topf: { neu: "Schulden" }, reihenfolge: 4 }));
