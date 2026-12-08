@@ -182,6 +182,8 @@ function EntfernenDialog({ konto, anzahl, daten, schliessen }: { konto: Konto; a
   const andere = daten.konten.filter((k) => k.id !== konto.id);
   const [wohin, setWohin] = useState(andere.length ? "konto" : "papierkorb");
   const [ziel, setZiel] = useState<string | null>(andere[0] ? String(andere[0].id) : null);
+  const zielKonto = andere.find((k) => String(k.id) === ziel);
+  const profilName = (id: number) => daten.profile.find((p) => p.id === id)?.name ?? "";
 
   function ok() {
     if (wohin === "konto" && !ziel) return setFehler("Bitte wähle ein Konto.");
@@ -209,6 +211,11 @@ function EntfernenDialog({ konto, anzahl, daten, schliessen }: { konto: Konto; a
             onChange={setZiel}
             allowDeselect={false}
           />
+        )}
+        {wohin === "konto" && zielKonto && zielKonto.profil_id !== konto.profil_id && (
+          <Alert color="orange">
+            Das Konto „{kontoName(zielKonto)}“ gehört zum Profil „{profilName(zielKonto.profil_id)}“. Die Anlagen gehören danach auch dorthin.
+          </Alert>
         )}
         <Text c="dimmed">Du kannst alles im Papierkorb wieder zurückholen.</Text>
         <Fuss fehler={fehler} laeuft={laeuft} ok={ok} okText="Entfernen" schliessen={schliessen} />

@@ -32,9 +32,11 @@ export async function anlagenJeKonto(): Promise<Map<number, number>> {
 export function kontoEntfernen(konto: Pick<Konto, "id" | "bank" | "name">, ziel: { konto_id: number } | "papierkorb") {
   return async (): Promise<Aenderung> => {
     if (ziel !== "papierkorb" && ziel.konto_id === konto.id) throw new Error("Die Anlagen können nicht in dasselbe Konto wandern.");
-    const ids = (
-      await db.abfrage<{ id: number }>("SELECT id FROM position WHERE im_papierkorb = 0 AND konto_id = ? ORDER BY id", [konto.id])
-    ).map((p) => p.id);
+    const anlagen = await db.abfrage<{ id: number; reihenfolge: number }>(
+      "SELECT id, reihenfolge FROM position WHERE im_papierkorb = 0 AND konto_id = ? ORDER BY reihenfolge, id",
+      [konto.id],
+    );
+    const ids = anlagen.map((p) => p.id);
     const platz = ids.map(() => "?").join(", ");
     const befehle: Befehl[] = [];
     const rueckgaengig: Befehl[] = [];
@@ -45,8 +47,16 @@ export function kontoEntfernen(konto: Pick<Konto, "id" | "bank" | "name">, ziel:
         rueckgaengig.push({ sql: `UPDATE position SET im_papierkorb = ? WHERE id IN (${platz})`, params: [0, ...ids] });
         beschreibung += ` (mit ${ids.length} Anlage${ids.length === 1 ? "" : "n"})`;
       } else {
-        befehle.push({ sql: `UPDATE position SET konto_id = ? WHERE id IN (${platz})`, params: [ziel.konto_id, ...ids] });
-        rueckgaengig.push({ sql: `UPDATE position SET konto_id = ? WHERE id IN (${platz})`, params: [konto.id, ...ids] });
+        // Hinten an die Anlagen des Ziel-Kontos anhängen, in ihrer bisherigen Reihenfolge (KAN-295).
+        const [{ naechste }] = await db.abfrage<{ naechste: number }>(
+          "SELECT COALESCE(MAX(reihenfolge) + 1, 0) AS naechste FROM position WHERE konto_id = ?",
+          [ziel.konto_id],
+        );
+        const sql = "UPDATE position SET konto_id = ?, reihenfolge = ? WHERE id = ?";
+        anlagen.forEach((p, i) => {
+          befehle.push({ sql, params: [ziel.konto_id, naechste + i, p.id] });
+          rueckgaengig.push({ sql, params: [konto.id, p.reihenfolge, p.id] });
+        });
       }
     }
     const p = papierkorb(konten, konto.id, true, beschreibung);
