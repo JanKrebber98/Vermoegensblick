@@ -6,7 +6,7 @@ const ausfuehren = vi.fn();
 vi.mock("../db", () => ({ db: { abfrage: (...a: unknown[]) => abfrage(...a), ausfuehren: (...a: unknown[]) => ausfuehren(...a) } }));
 
 const { rueckgaengig, verlaufLeeren } = await import("./aenderungen");
-const { gedaechtnisLeeren, gemerkt, karteSpeichern, laufBeenden, laufLesen, laufStarten, ohneEigeneZeilen } = await import("./aktualisieren");
+const { gedaechtnisAbgleichen, gedaechtnisLeeren, gemerkt, karteSpeichern, laufBeenden, laufLesen, laufStarten, ohneEigeneZeilen } = await import("./aktualisieren");
 const { LEERE_KARTE } = await import("../aktualisieren");
 import type { AnlageDaten, KartenErgebnis } from "../aktualisieren";
 
@@ -142,11 +142,17 @@ describe("Karte speichern (KAN-44, KAN-46)", () => {
     ]);
     // beendet_am zurück auf leer, dazu die neue Laufzeit
     expect(befehle[3]).toEqual({
-      sql: "UPDATE position SET beendet_am = ?, beginn = ?, faellig_am = ?, zinssatz = ? WHERE id = ?",
-      params: [null, "2026-12-01", "2027-12-01", "2.5", 5],
+      sql: "UPDATE position SET beginn = ?, faellig_am = ?, zinssatz = ?, beendet_am = ? WHERE id = ?",
+      params: ["2026-12-01", "2027-12-01", "2.5", null, 5],
     });
     expect(befehle[4].params).toEqual([5, HEUTE, null, null, 1030000, null]);
-    expect(gemerkt(5)).toMatchObject({ wertstand: { id: 70 }, buchungen: [], ziel: null, positionVorher: { beendet_am: null } });
+    // Alle je geänderten Felder mit ihrem Stand vor dem Lauf (KAN-297)
+    expect(gemerkt(5)).toMatchObject({
+      wertstand: { id: 70 },
+      buchungen: [],
+      ziel: null,
+      positionVorher: { beendet_am: null, beginn: "2025-12-01", faellig_am: "2026-12-01", zinssatz: "3" },
+    });
 
     // Rückgängig stellt die erste Fassung mit ihren ids wieder her
     ausfuehren.mockResolvedValue([]);
@@ -165,5 +171,52 @@ describe("Karte speichern (KAN-44, KAN-46)", () => {
     ausfuehren.mockResolvedValueOnce([{}, { letzte_id: 50 }, { letzte_id: 60 }, { letzte_id: 61 }]);
     await karteSpeichern(anlage, "festgeld", { ...LEERE_KARTE, festgeld: "umgebucht", ziel: 9 }, ausgezahlt);
     expect(letzteBefehle().some((b) => b.sql.startsWith("DELETE"))).toBe(false);
+  });
+
+  it("„Rückgängig“ oben, dann wieder Speichern: keine doppelten Buchungen (KAN-297)", async () => {
+    const tagesgeld: AnlageDaten = {
+      ...anlage,
+      position: { ...anlage.position, id: 7, name: "Tagesgeld" },
+      typ: { id: 6, name: "Tagesgeld", eingabeart: "betrag_zins" },
+      staende: [{ id: 11, position_id: 7, datum: "2026-11-03", stueckzahl: null, kurs: null, betrag: 500000, umrechnungskurs: null }],
+      buchungen: [],
+    };
+    const mit = (betrag: number): KartenErgebnis => ({
+      wertstand: { datum: HEUTE, stueckzahl: null, kurs: null, betrag: 500000 + betrag, umrechnungskurs: null },
+      buchungen: [{ datum: HEUTE, art: "einzahlung", stueckzahl: null, betrag }],
+      position: null,
+      ziel: null,
+      text: "",
+    });
+    const geladen = (w: { id: number; betrag: number }, b: { id: number; betrag: number }): AnlageDaten => ({
+      ...tagesgeld,
+      staende: [...tagesgeld.staende, { id: w.id, position_id: 7, datum: HEUTE, stueckzahl: null, kurs: null, betrag: w.betrag, umrechnungskurs: null }],
+      buchungen: [{ id: b.id, position_id: 7, datum: HEUTE, art: "einzahlung", stueckzahl: null, betrag: b.betrag }],
+    });
+
+    // 1. Speichern: eingezahlt 500 €
+    datenbank();
+    ausfuehren.mockResolvedValueOnce([{ letzte_id: 50 }, { letzte_id: 60 }]);
+    await karteSpeichern(tagesgeld, "betrag", { ...LEERE_KARTE, bewegung: "ein", bewegungBetrag: "500" }, mit(50000));
+    const erste = gemerkt(7)!;
+    // 2. Korrektur auf 600 €: ersetzt 50/60 durch 51/61
+    datenbank({ wertstand: [erste.wertstand], buchung: { 60: erste.buchungen[0] } });
+    ausfuehren.mockResolvedValueOnce([{}, {}, { letzte_id: 51 }, { letzte_id: 61 }]);
+    await karteSpeichern(tagesgeld, "betrag", { ...LEERE_KARTE, bewegung: "ein", bewegungBetrag: "600" }, mit(60000));
+    expect(gemerkt(7)!.wertstand.id).toBe(51);
+    // 3. „Rückgängig“ oben holt 50/60 zurück; nach dem Laden gilt wieder die erste Fassung
+    gedaechtnisAbgleichen([geladen({ id: 50, betrag: 550000 }, { id: 60, betrag: 50000 })]);
+    expect(gemerkt(7)).toBe(erste);
+    // 4. Noch einmal korrigiert: ersetzt 50/60, statt zusätzlich zu buchen
+    datenbank({ wertstand: [erste.wertstand], buchung: { 60: erste.buchungen[0] } });
+    ausfuehren.mockResolvedValueOnce([{}, {}, { letzte_id: 52 }, { letzte_id: 62 }]);
+    await karteSpeichern(tagesgeld, "betrag", { ...LEERE_KARTE, bewegung: "ein", bewegungBetrag: "700" }, mit(70000));
+    expect(letzteBefehle().slice(0, 2)).toEqual([
+      { sql: "DELETE FROM wertstand WHERE id = ?", params: [50] },
+      { sql: "DELETE FROM buchung WHERE id = ?", params: [60] },
+    ]);
+    // 5. Auch das erste Speichern zurückgenommen: die Anlage ist vergessen, „Weiter“ speichert neu
+    gedaechtnisAbgleichen([tagesgeld]);
+    expect(gemerkt(7)).toBeNull();
   });
 });

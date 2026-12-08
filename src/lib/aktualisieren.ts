@@ -88,6 +88,8 @@ export interface KartenEingabe {
   faellig: string;
   /** Umgebucht: Zielanlage */
   ziel: number | null;
+  /** Umgebucht: die Einzahlung steht in der Zielanlage schon (dort heute angegeben) */
+  zielSchonGebucht: boolean;
 }
 
 export const LEERE_KARTE: KartenEingabe = {
@@ -103,6 +105,7 @@ export const LEERE_KARTE: KartenEingabe = {
   zinssatz: "",
   faellig: "",
   ziel: null,
+  zielSchonGebucht: false,
 };
 
 /** Dezimaltext so, wie man ihn eintippt: Komma, keine Tausenderpunkte („1234,5“). Die Eingabeprüfung liest es wieder. */
@@ -157,12 +160,18 @@ export function vorbelegen(a: AnlageDaten, art: KartenArt, heute: string): Karte
   return e;
 }
 
-/** Anlagen, auf die ein fälliges Festgeld umgebucht werden kann: Betrags-Arten in Euro, die noch laufen. */
+/** Einzahlungen dieser Anlage mit Datum heute, in Cent; z. B. ein schon angegebenes umgebuchtes Festgeld. */
+export function heuteEingezahltCent(a: AnlageDaten, heute: string): number {
+  return a.buchungen.filter((b) => b.datum === heute && b.art === "einzahlung").reduce((s, b) => s + b.betrag, 0);
+}
+
+/** Anlagen, auf die ein fälliges Festgeld umgebucht werden kann: Betrags-Arten in Euro, die noch laufen, keine Schulden. */
 export function umbuchungsZiele(anlagen: readonly AnlageDaten[], quelle: AnlageDaten): AnlageDaten[] {
   return anlagen.filter(
     (a) =>
       a.position.id !== quelle.position.id &&
       a.position.beendet_am === null &&
+      a.klasse?.zaehlt_als !== "schuld" &&
       a.position.waehrung === "EUR" &&
       (a.typ.eingabeart === "nur_betrag" || a.typ.eingabeart === "betrag_zins"),
   );
@@ -170,7 +179,7 @@ export function umbuchungsZiele(anlagen: readonly AnlageDaten[], quelle: AnlageD
 
 // ---------------------------------------------------------------- Auswerten
 
-export type KartenFeld = Exclude<keyof KartenEingabe, "bewegung">;
+export type KartenFeld = Exclude<keyof KartenEingabe, "bewegung" | "zielSchonGebucht">;
 export type KartenFehler = Partial<Record<KartenFeld, string>>;
 
 export interface KartenErgebnis {
@@ -343,18 +352,19 @@ function festgeld(a: AnlageDaten, e: KartenEingabe, heute: string, umrechnung: s
     verlaengert: "Wie viel liegt jetzt dort (mit den Zinsen)?",
     umgebucht: "Wie viel wurde umgebucht?",
   };
-  const b = leseBetrag(e.betrag, leer[e.festgeld], e.festgeld !== "verlaengert");
+  const b = leseBetrag(e.betrag, leer[e.festgeld], true);
   if (!b.ok) fehler.betrag = b.fehler;
 
   if (e.festgeld === "verlaengert") {
-    let zinssatz: string | null = a.position.zinssatz;
+    // Leer heißt: kein Zinssatz bekannt (freiwillig, wie beim Anlegen)
+    let zinssatz: string | null = null;
     if (e.zinssatz.trim()) {
       const z = leseDezimal(e.zinssatz);
       if (!z.ok) fehler.zinssatz = z.fehler;
       else if (z.wert.abs().gte(100)) fehler.zinssatz = "Bitte gib den Zinssatz in Prozent an, z. B. 3,25.";
       else if (nachkommastellen(z.wert) > 4) fehler.zinssatz = "Höchstens 4 Stellen nach dem Komma.";
       else zinssatz = z.wert.toString();
-    } else zinssatz = null;
+    }
     let faellig: string | null = null;
     if (!e.faellig.trim()) fehler.faellig = "Bis wann ist es jetzt angelegt?";
     else {
@@ -393,10 +403,12 @@ function festgeld(a: AnlageDaten, e: KartenEingabe, heute: string, umrechnung: s
     ok: true,
     warnung: null,
     ergebnis: {
-      wertstand: { datum: heute, stueckzahl: null, kurs: null, betrag: 0, umrechnungskurs: null },
+      // Auch bei Wert 0 mit Umrechnungskurs: sonst gälte der Wert bei Fremdwährung als „Angabe fehlt“ (KAN-297)
+      wertstand: { datum: heute, stueckzahl: null, kurs: null, betrag: 0, umrechnungskurs: umrechnung },
       buchungen: [auszahlung],
       position: { beendet_am: heute },
-      ziel: ziel === null ? null : { position_id: ziel, buchung: { ...auszahlung, art: "einzahlung" } },
+      // Schon in der Zielanlage angegeben: nicht noch einmal einzahlen (KAN-297)
+      ziel: ziel === null || e.zielSchonGebucht ? null : { position_id: ziel, buchung: { ...auszahlung, art: "einzahlung" } },
       text: `${e.festgeld === "ausgezahlt" ? "Ausgezahlt" : "Umgebucht"}: ${zeigeBetrag(euro)}`,
     },
   };

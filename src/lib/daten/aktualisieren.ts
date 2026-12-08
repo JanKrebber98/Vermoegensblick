@@ -7,7 +7,9 @@
 // Jede Karte ist eine Änderung für „Rückgängig“. Geht der Nutzer mit „Zurück“ auf eine erledigte
 // Karte und ändert etwas, ersetzt das Speichern die Zeilen, die diese Karte vorher geschrieben hat.
 // Welche das sind, merkt sich der Assistent im Speicher (`gedaechtnis`); nach einem Neustart sind
-// erledigte Karten deshalb nur noch zu sehen, nicht mehr zu ändern.
+// erledigte Karten deshalb nur noch zu sehen, nicht mehr zu ändern. Nimmt „Rückgängig“ oben ein
+// Speichern zurück, gleicht `gedaechtnisAbgleichen` das Gedächtnis mit der Datenbank ab (KAN-297):
+// jede Fassung kennt die, die sie ersetzt hat, und es gilt die neueste, deren Zeilen noch da sind.
 import { type Befehl, db } from "../db";
 import type { AnlageDaten, KartenArt, KartenEingabe, KartenErgebnis, Lauf } from "../aktualisieren";
 import { einstellungLesen, einstellungSchreiben } from "../einstellungen";
@@ -132,8 +134,10 @@ export interface Gemerkt {
   buchungen: BuchungZeile[];
   /** Umgebucht: Einzahlung in der Zielanlage */
   ziel: BuchungZeile | null;
-  /** Angaben der Anlage vor dem ersten Speichern in diesem Lauf (Festgeld), sonst null */
+  /** Angaben der Anlage vor dem Lauf, für jedes Feld, das eine Fassung dieser Karte geändert hat (Festgeld) */
   positionVorher: PositionFelder | null;
+  /** Die Fassung, die diese ersetzt hat (Korrektur nach „Zurück“); sonst null */
+  vorher: Gemerkt | null;
 }
 
 /** Je Anlage, was ihre Karte in diesem Lauf geschrieben hat; nur im Speicher. */
@@ -143,6 +147,34 @@ export const gemerkt = (positionId: number): Gemerkt | null => gedaechtnis.get(p
 
 /** Beim Sperren: Korrekturen über das Sperren hinweg gibt es nicht (wie bei „Rückgängig“). */
 export const gedaechtnisLeeren = () => gedaechtnis.clear();
+
+/** Stehen die Zeilen dieser Fassung unverändert in den geladenen Daten? */
+function zeilenDa(g: Gemerkt, anlagen: ReadonlyMap<number, AnlageDaten>): boolean {
+  const eigene = anlagen.get(g.wertstand.position_id);
+  if (!eigene) return false;
+  const w = eigene.staende.find((s) => s.id === g.wertstand.id);
+  if (!w || !gleich(w, g.wertstand)) return false;
+  const buchungDa = (b: BuchungZeile) => {
+    const z = anlagen.get(b.position_id)?.buchungen.find((x) => x.id === b.id);
+    return z !== undefined && gleich(z, b);
+  };
+  return g.buchungen.every(buchungDa) && (g.ziel === null || buchungDa(g.ziel));
+}
+
+/**
+ * Nach jedem Laden: je Anlage die neueste Fassung, deren Zeilen noch da sind; ohne solche wird die
+ * Anlage vergessen. So passt das Gedächtnis wieder, nachdem „Rückgängig“ oben ein Speichern oder
+ * eine Korrektur zurückgenommen hat.
+ */
+export function gedaechtnisAbgleichen(anlagen: readonly AnlageDaten[]) {
+  const nach = new Map(anlagen.map((a) => [a.position.id, a]));
+  for (const [id, g] of [...gedaechtnis]) {
+    let f: Gemerkt | null = g;
+    while (f && !zeilenDa(f, nach)) f = f.vorher;
+    if (f) gedaechtnis.set(id, f);
+    else gedaechtnis.delete(id);
+  }
+}
 
 /** Die Anlage ohne die Zeilen, die ihre Karte in diesem Lauf geschrieben hat: Grundlage einer Korrektur. */
 export function ohneEigeneZeilen(a: AnlageDaten): AnlageDaten {
@@ -204,12 +236,16 @@ const gleich = <T extends object>(x: T, y: T) => (Object.keys(x) as (keyof T)[])
 async function nochDa(g: Gemerkt): Promise<{ wertstand: WertstandZeile | null; buchungen: BuchungZeile[]; ziel: BuchungZeile | null }> {
   const w = await wertstaendeTabelle.alle({ wo: { id: g.wertstand.id } });
   if (!w.length || !gleich(w[0], g.wertstand)) return { wertstand: null, buchungen: [], ziel: null };
+  return nochDaPruefen(g, w[0]);
+}
+
+async function nochDaPruefen(g: Gemerkt, w: WertstandZeile) {
   const alleBuchungen = [...g.buchungen, ...(g.ziel ? [g.ziel] : [])];
   const da = await Promise.all(alleBuchungen.map((b) => buchungenTabelle.alle({ wo: { id: b.id } })));
   if (da.some((z, i) => !z.length || !gleich(z[0], alleBuchungen[i]))) {
     throw new Error("Die Buchungen dieser Anlage wurden inzwischen geändert. Bitte schließ den Assistenten und öffne ihn neu.");
   }
-  return { wertstand: w[0], buchungen: g.buchungen, ziel: g.ziel };
+  return { wertstand: w, buchungen: g.buchungen, ziel: g.ziel };
 }
 
 /**
@@ -221,10 +257,18 @@ export async function karteSpeichern(a: AnlageDaten, art: KartenArt, eingabe: Ka
   const id = a.position.id;
   let index = { wertstand: 0, buchungen: [] as number[], ziel: null as number | null };
   let positionVorher: PositionFelder | null = null;
+  let ersetzt: Gemerkt | null = null;
 
   const ergebnisse = await aendern(async () => {
-    const g = gedaechtnis.get(id);
-    const alt = g ? await nochDa(g) : { wertstand: null, buchungen: [], ziel: null };
+    // Die neueste Fassung, deren Zeilen noch da sind (ältere hat „Rückgängig“ ggf. zurückgeholt)
+    let g = gedaechtnis.get(id) ?? null;
+    let alt: Awaited<ReturnType<typeof nochDa>> = { wertstand: null, buchungen: [], ziel: null };
+    while (g) {
+      alt = await nochDa(g);
+      if (alt.wertstand) break;
+      g = g.vorher;
+    }
+    ersetzt = g;
     const aktuell = await positionenTabelle.nachId(id);
     if (!aktuell) throw new Error(`Anlage ${id} nicht gefunden`);
 
@@ -240,10 +284,12 @@ export async function karteSpeichern(a: AnlageDaten, art: KartenArt, eingabe: Ka
     }
 
     // Angaben der Anlage: zuerst die vom Stand vor dem Lauf, darüber die neuen
-    positionVorher = g?.positionVorher ?? null;
-    if (r.position && !positionVorher) {
-      positionVorher = Object.fromEntries(Object.keys(r.position).map((k) => [k, aktuell[k as keyof PositionFelder]])) as PositionFelder;
-    }
+    // Stand vor dem Lauf für jedes Feld, das eine Fassung ändert: Felder, die noch keine Fassung
+    // geändert hat, stehen in `aktuell` noch auf ihrem alten Wert (KAN-297).
+    const gemerkteFelder: PositionFelder = gedaechtnis.get(id)?.positionVorher ?? {};
+    const neueFelder = Object.keys(r.position ?? {}).filter((k) => !(k in gemerkteFelder)) as (keyof PositionFelder)[];
+    const zusammen = { ...Object.fromEntries(neueFelder.map((k) => [k, aktuell[k]])), ...gemerkteFelder } as PositionFelder;
+    positionVorher = Object.keys(zusammen).length ? zusammen : null;
     const felder: PositionFelder = { ...(positionVorher ?? {}), ...(r.position ?? {}) };
     const feldNamen = Object.keys(felder) as (keyof PositionFelder)[];
     let rueckgaengigFelder: Befehl[] = [];
@@ -284,5 +330,6 @@ export async function karteSpeichern(a: AnlageDaten, art: KartenArt, eingabe: Ka
     buchungen: r.buchungen.map((b, i) => ({ ...b, id: ergebnisse[index.buchungen[i]].letzte_id, position_id: id })),
     ziel: r.ziel && index.ziel !== null ? { ...r.ziel.buchung, id: ergebnisse[index.ziel].letzte_id, position_id: r.ziel.position_id } : null,
     positionVorher,
+    vorher: ersetzt,
   });
 }

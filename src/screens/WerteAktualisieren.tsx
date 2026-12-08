@@ -2,12 +2,13 @@
 // „Weiter“ speichert sofort (eine Änderung für „Rückgängig“). Unterbrechen geht jederzeit; beim
 // nächsten Mal geht es an derselben Stelle weiter. Am Ende eine Zusammenfassung und eine Sicherung.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Button, Group, Paper, Progress, Radio, Select, Stack, Text, TextInput, Title } from "@mantine/core";
+import { Alert, Button, Checkbox, Group, Paper, Progress, Radio, Select, Stack, Text, TextInput, Title } from "@mantine/core";
 import { db, fehlertext } from "../lib/db";
 import { useVerlauf } from "../lib/daten/aenderungen";
 import { kontoName } from "../lib/daten/konten";
 import {
   anlagenLaden,
+  gedaechtnisAbgleichen,
   gemerkt,
   karteSpeichern,
   laufBeenden,
@@ -22,6 +23,7 @@ import {
   centAlsEingabe,
   erledigt,
   gleicheEingabe,
+  heuteEingezahltCent,
   type KartenArt,
   karteAuswerten,
   kartenArt,
@@ -67,7 +69,12 @@ export function WerteAktualisieren({ fertig }: { fertig: () => void }) {
     const nr = ++ladung.current;
     return anlagenLaden()
       .then((a) => {
-        if (nr === ladung.current) setAnlagen(a);
+        // Hat „Rückgängig“ oben ein Speichern zurückgenommen, das Gedächtnis anpassen (KAN-297).
+        // Nur mit der neuesten Ladung: eine ältere kennt frisch gespeicherte Zeilen noch nicht.
+        if (nr === ladung.current) {
+          gedaechtnisAbgleichen(a);
+          setAnlagen(a);
+        }
         return a;
       })
       .catch((x) => {
@@ -94,7 +101,8 @@ export function WerteAktualisieren({ fertig }: { fertig: () => void }) {
   useEffect(() => {
     if (phase.art === "karten" && anlagen && lauf && !karten.some((a) => a.position.id === phase.positionId)) {
       const offen = karten.find((a) => !erledigt(a, lauf));
-      if (offen) setPhase({ art: "karten", positionId: offen.position.id });
+      // Keine offene mehr: zurück zum Anfang, statt einer leeren Seite (KAN-297)
+      setPhase(offen ? { art: "karten", positionId: offen.position.id } : { art: "start" });
     }
   }, [karten, phase, anlagen, lauf]);
 
@@ -276,6 +284,7 @@ export function WerteAktualisieren({ fertig }: { fertig: () => void }) {
           heute={heute}
           alle={anlagen}
           letzte={i === karten.length - 1}
+          schonErledigt={erledigt(a, lauf)}
           zurueck={i > 0 ? () => setPhase({ art: "karten", positionId: karten[i - 1].position.id }) : null}
           weiter={() => naechste(a.position.id)}
         />
@@ -321,11 +330,13 @@ interface KarteProps {
   heute: string;
   alle: AnlageDaten[];
   letzte: boolean;
+  /** In diesem Lauf schon gespeichert (Zeilen in der Datenbank) */
+  schonErledigt: boolean;
   zurueck: (() => void) | null;
   weiter: () => void;
 }
 
-function Karte({ a: original, art, heute, alle, letzte, zurueck, weiter }: KarteProps) {
+function Karte({ a: original, art, heute, alle, letzte, schonErledigt, zurueck, weiter }: KarteProps) {
   const g = gemerkt(original.position.id);
   // Bei einer Korrektur gilt der Stand vor dieser Karte, ohne ihre eigenen Zeilen.
   const a = useMemo(() => ohneEigeneZeilen(original), [original]);
@@ -348,8 +359,9 @@ function Karte({ a: original, art, heute, alle, letzte, zurueck, weiter }: Karte
     ev.preventDefault();
     if (laeuft) return;
     setMeldung(null);
-    // Nach „Zurück“ ohne Änderung: nichts neu speichern.
-    if (g && gleicheEingabe(e, g.eingabe)) return weiter();
+    // Nach „Zurück“ ohne Änderung: nichts neu speichern. Nur, wenn das Gespeicherte noch da ist
+    // (nicht von „Rückgängig“ zurückgenommen), sonst bliebe die Karte für immer offen (KAN-297).
+    if (g && schonErledigt && gleicheEingabe(e, g.eingabe)) return weiter();
     const r = karteAuswerten(a, art, e, heute);
     if (!r.ok) {
       setFehler(r.fehler);
@@ -413,7 +425,7 @@ function Karte({ a: original, art, heute, alle, letzte, zurueck, weiter }: Karte
 
           {art === "wertpapier" && <Wertpapier a={a} e={e} setze={setze} fehler={fehler} heute={heute} setKaufwertSelbst={setKaufwertSelbst} />}
           {art === "betrag" && <Betrag a={a} e={e} setze={setze} fehler={fehler} heute={heute} />}
-          {art === "festgeld" && <Festgeld a={a} e={e} setze={setze} fehler={fehler} alle={alle} />}
+          {art === "festgeld" && <Festgeld a={a} e={e} setze={setze} fehler={fehler} alle={alle} heute={heute} />}
 
           {warnungAktiv && (
             <Alert color="yellow" title="Bitte prüf das noch einmal">
@@ -556,7 +568,9 @@ function Betrag({ a, e, setze, fehler, heute }: TeilProps & { heute: string }) {
   if (a.position.waehrung === "EUR" && s?.betrag != null && neu.ok && e.betrag.trim()) {
     const bw = e.bewegung === "nein" ? 0 : leseBetragCent(e.bewegungBetrag);
     const bewegung = typeof bw === "number" ? bw : bw.ok ? bw.wert : null;
-    if (bewegung !== null) zinsen = neu.wert - s.betrag - (e.bewegung === "aus" ? -bewegung : bewegung);
+    // Heute schon Gebuchtes (z. B. ein umgebuchtes Festgeld) ist kein Zins (KAN-297)
+    const heuteNetto = heuteGebucht.reduce((n, b) => n + (b.art === "einzahlung" || b.art === "kauf" ? b.betrag : -b.betrag), 0);
+    if (bewegung !== null) zinsen = neu.wert - s.betrag - heuteNetto - (e.bewegung === "aus" ? -bewegung : bewegung);
   }
   return (
     <Stack>
@@ -610,8 +624,17 @@ function Betrag({ a, e, setze, fehler, heute }: TeilProps & { heute: string }) {
   );
 }
 
-function Festgeld({ a, e, setze, fehler, alle }: TeilProps & { alle: AnlageDaten[] }) {
+function Festgeld({ a, e, setze, fehler, alle, heute }: TeilProps & { alle: AnlageDaten[]; heute: string }) {
   const ziele = umbuchungsZiele(alle, a);
+  const ziel = ziele.find((z) => z.position.id === e.ziel);
+  // Ist das Ziel heute schon dran gewesen, hat der Nutzer die Einzahlung dort evtl. schon angegeben (KAN-297).
+  // Die Einzahlung, die diese Karte selbst gebucht hat, zählt nicht mit.
+  const eigene = gemerkt(a.position.id)?.ziel?.id ?? null;
+  const dortEingezahlt = ziel ? heuteEingezahltCent({ ...ziel, buchungen: ziel.buchungen.filter((b) => b.id !== eigene) }, heute) : 0;
+  // Häkchen nur, solange die Frage zu sehen ist
+  useEffect(() => {
+    if (e.zielSchonGebucht && (e.festgeld !== "umgebucht" || dortEingezahlt === 0)) setze({ zielSchonGebucht: false });
+  }, [e.zielSchonGebucht, e.festgeld, dortEingezahlt]);
   return (
     <Stack>
       <Text size="lg">
@@ -669,11 +692,20 @@ function Festgeld({ a, e, setze, fehler, alle }: TeilProps & { alle: AnlageDaten
           label="Wohin?"
           data={ziele.map((z) => ({ value: String(z.position.id), label: `${z.position.name} (${kontoName(z.konto)})` }))}
           value={e.ziel === null ? null : String(e.ziel)}
-          onChange={(v) => setze({ ziel: v === null ? null : Number(v) })}
+          onChange={(v) => setze({ ziel: v === null ? null : Number(v), zielSchonGebucht: false })}
           error={fehler.ziel}
           allowDeselect={false}
           size="md"
           maw={480}
+        />
+      )}
+      {e.festgeld === "umgebucht" && ziel && dortEingezahlt > 0 && (
+        <Checkbox
+          size="md"
+          label={`Bei „${ziel.position.name}“ hast du heute schon ${zeigeBetrag(dortEingezahlt)} als Einzahlung angegeben. Ist das dieses Geld?`}
+          description="Dann wird es dort nicht noch einmal eingezahlt."
+          checked={e.zielSchonGebucht}
+          onChange={(x) => setze({ zielSchonGebucht: x.currentTarget.checked })}
         />
       )}
       {e.festgeld === "ausgezahlt" && <Text c="dimmed">Das Festgeld ist danach beendet und wird nicht mehr abgefragt.</Text>}
