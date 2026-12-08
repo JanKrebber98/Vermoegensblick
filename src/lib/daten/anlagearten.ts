@@ -50,6 +50,24 @@ export function reihenfolgeVerschieben<T extends { id: number; reihenfolge: numb
   return { beschreibung, befehle, rueckgaengig };
 }
 
+/**
+ * Wie `reihenfolgeVerschieben`, liest die Liste aber erst in der Warteschlange: zwei schnelle Klicks
+ * hintereinander rechnen so jeweils mit dem gespeicherten Stand (KAN-294). Am Rand: keine Änderung.
+ */
+export function verschieben<T extends { id: number; reihenfolge: number }>(
+  tab: { aendern(id: number, aenderung: { reihenfolge: number }): Befehl },
+  laden: () => Promise<readonly T[]>,
+  id: number,
+  richtung: -1 | 1,
+  beschreibung: string,
+) {
+  return async (): Promise<Aenderung> => {
+    const liste = await laden();
+    const index = liste.findIndex((e) => e.id === id);
+    return reihenfolgeVerschieben(tab, liste, index, richtung, beschreibung) ?? { beschreibung, befehle: [], rueckgaengig: [] };
+  };
+}
+
 /** Nächste freie Reihenfolge am Ende einer Liste. */
 export const ansEnde = (liste: readonly { reihenfolge: number }[]) =>
   liste.reduce((max, e) => Math.max(max, e.reihenfolge + 1), 0);
@@ -205,7 +223,33 @@ export function typBearbeiten(typ: Pick<Typ, "id" | "eingabeart">, aenderung: Pa
 }
 
 export const EINGABEART_FEST =
-  "Die Eingabeart lässt sich nicht mehr ändern, weil es schon Anlagen dieses Typs gibt. Leg einen neuen Typ an und verschiebe die Anlagen dorthin.";
+  "Die Eingabeart lässt sich nicht mehr ändern, weil es schon Anlagen dieses Typs gibt (auch im Papierkorb). Sonst ließe sich ihr Verlauf nicht mehr rechnen. " +
+  "Brauchst du eine andere Eingabeart, leg einen neuen Typ an und erfasse die Anlagen dort neu.";
+
+// ---------------------------------------------------------------- Feldwerte beim Verschieben (KAN-294)
+
+type FeldKurz = Pick<FeldDefinition, "id" | "name" | "schluessel" | "feldart">;
+
+/**
+ * Welches Feld des Ziel-Typs passt zu welchem Feld des alten Typs: gleicher Schlüssel (Vorlage) oder
+ * gleicher Name, und immer dieselbe Feldart (sonst wären die Werte ungültig).
+ */
+export function feldZuordnung(quelle: readonly FeldKurz[], ziel: readonly FeldKurz[]) {
+  const gleich = (a: string, b: string) => a.trim().toLocaleLowerCase("de") === b.trim().toLocaleLowerCase("de");
+  const paare: { von: number; nach: number }[] = [];
+  const ohneGegenstueck: FeldKurz[] = [];
+  const vergeben = new Set<number>();
+  for (const f of quelle) {
+    const z =
+      ziel.find((x) => !vergeben.has(x.id) && x.feldart === f.feldart && f.schluessel !== null && x.schluessel === f.schluessel) ??
+      ziel.find((x) => !vergeben.has(x.id) && x.feldart === f.feldart && gleich(x.name, f.name));
+    if (z) {
+      vergeben.add(z.id);
+      paare.push({ von: f.id, nach: z.id });
+    } else ohneGegenstueck.push(f);
+  }
+  return { paare, ohneGegenstueck };
+}
 
 /**
  * Typ entfernen. Hat er Anlagen, muss vorher gefragt werden, wohin: in einen anderen Typ mit
@@ -226,6 +270,31 @@ export function typEntfernen(typ: Pick<Typ, "id" | "name" | "eingabeart">, ziel:
       if (ziel.eingabeart !== typ.eingabeart) throw new Error("Die Anlagen können nur in einen Typ mit derselben Eingabeart wandern.");
       befehle.push(...setzeFuer("position", "typ_id", ziel.id, ids));
       rueckgaengig.push(...setzeFuer("position", "typ_id", typ.id, ids));
+      // Feldwerte auf die passenden Felder des Ziel-Typs umhängen, damit sie sichtbar bleiben (KAN-294).
+      // Werte ohne passendes Feld bleiben, wo sie sind; der Dialog sagt das vorher.
+      if (ids.length) {
+        const [quelle, zielFelder] = await Promise.all([
+          feldDefinitionen.alle({ wo: { typ_id: typ.id } }),
+          feldDefinitionen.alle({ wo: { typ_id: ziel.id } }),
+        ]);
+        const { paare } = feldZuordnung(quelle, zielFelder);
+        if (paare.length) {
+          const feldIds = paare.flatMap((p) => [p.von, p.nach]);
+          const werte = await db.abfrage<{ position_id: number; feld_id: number }>(
+            `SELECT position_id, feld_id FROM feld_wert WHERE position_id IN (${fragezeichen(ids.length)}) AND feld_id IN (${fragezeichen(feldIds.length)})`,
+            [...ids, ...feldIds],
+          );
+          const hat = (pos: number, feld: number) => werte.some((w) => w.position_id === pos && w.feld_id === feld);
+          for (const { von, nach } of paare) {
+            for (const pos of ids) {
+              // Hat die Anlage schon einen Wert im Zielfeld (war sie früher dieses Typs), bleibt der.
+              if (!hat(pos, von) || hat(pos, nach)) continue;
+              befehle.push({ sql: "UPDATE feld_wert SET feld_id = ? WHERE position_id = ? AND feld_id = ?", params: [nach, pos, von] });
+              rueckgaengig.push({ sql: "UPDATE feld_wert SET feld_id = ? WHERE position_id = ? AND feld_id = ?", params: [von, pos, nach] });
+            }
+          }
+        }
+      }
     }
     const p = papierkorb(typen, typ.id, true, beschreibung);
     return { beschreibung, befehle: [...befehle, ...p.befehle], rueckgaengig: [...(p.rueckgaengig as Befehl[]), ...rueckgaengig] };
