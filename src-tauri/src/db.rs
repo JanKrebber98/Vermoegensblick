@@ -20,6 +20,7 @@ pub const SICHERUNGS_ORDNER: &str = "Sicherungen";
 const MIGRATIONEN: &[&str] = &[
     include_str!("../migrations/0001_schema.sql"),
     include_str!("../migrations/0002_startvorschlaege.sql"),
+    include_str!("../migrations/0003_vorlagen_felder.sql"),
 ];
 
 /// Ab diesem Alter legt der Start eine neue automatische Sicherung an.
@@ -386,6 +387,8 @@ mod tests {
         }
         assert_eq!(t["klasse"], 3);
         assert_eq!(t["typ"], 6);
+        // Vorlagen-Felder der Startvorschläge (0003): ETF 4 + Fonds 4 + Aktie 2 + Festgeld 2 + Tagesgeld 1
+        assert_eq!(t["feld_definition"], 13);
         // Zweiter Lauf ändert nichts.
         assert_eq!(migrieren(&mut conn).unwrap(), 0);
     }

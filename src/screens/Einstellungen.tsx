@@ -1,69 +1,10 @@
 import { useEffect, useState } from "react";
-import { Alert, Badge, Button, Group, Paper, PasswordInput, Stack, Table, Text, Title } from "@mantine/core";
+import { Alert, Button, Group, Paper, PasswordInput, Stack, Table, Text, Title } from "@mantine/core";
 import { db, fehlertext, type Sicherung } from "../lib/db";
 import { CODE_BESTAETIGT, einstellungSchreiben } from "../lib/einstellungen";
 import { CodeAnzeige } from "./CodeAnzeige";
 import { Papierkorb } from "./Papierkorb";
-import { Erklaerung } from "../komponenten/Erklaerung";
-
-interface TypZeile {
-  [k: string]: string | number | null;
-  klasse: string;
-  farbe: string;
-  typ: string | null;
-  eingabeart: string | null;
-}
-
-const EINGABEARTEN: Record<string, string> = {
-  stueck_kurs: "Stück × Kurs",
-  nennwert_kurs_prozent: "Nennwert × Kurs in %",
-  betrag_zins_laufzeit: "Betrag mit Zins und Laufzeit",
-  betrag_zins: "Betrag mit Zins",
-  nur_betrag: "Nur Betrag",
-};
-
-function Anlagearten() {
-  const [zeilen, setZeilen] = useState<TypZeile[]>([]);
-  const [fehler, setFehler] = useState<string | null>(null);
-
-  useEffect(() => {
-    db.abfrage<TypZeile>(
-      `SELECT k.name AS klasse, k.farbe, t.name AS typ, t.eingabeart
-         FROM klasse k LEFT JOIN typ t ON t.klasse_id = k.id AND t.im_papierkorb = 0
-        WHERE k.im_papierkorb = 0
-        ORDER BY k.reihenfolge, t.reihenfolge`,
-    )
-      .then(setZeilen)
-      .catch((e) => setFehler(fehlertext(e)));
-  }, []);
-
-  return (
-    <Paper withBorder p="lg">
-      <Text c="dimmed" mb="md">Hinzufügen, Bearbeiten und Entfernen kommt mit einer der nächsten Versionen.</Text>
-      {fehler && <Alert color="red">{fehler}</Alert>}
-      <Table fz="md">
-        <Table.Thead>
-          <Table.Tr>
-            <Table.Th>Klasse <Erklaerung wort="klasse" /></Table.Th>
-            <Table.Th>Typ <Erklaerung wort="typ" /></Table.Th>
-            <Table.Th>Eingabeart <Erklaerung wort="eingabeart" /></Table.Th>
-          </Table.Tr>
-        </Table.Thead>
-        <Table.Tbody>
-          {zeilen.map((z, i) => (
-            <Table.Tr key={i}>
-              <Table.Td>
-                <Badge color={z.farbe} variant="light" size="lg">{z.klasse}</Badge>
-              </Table.Td>
-              <Table.Td>{z.typ ?? "–"}</Table.Td>
-              <Table.Td>{z.eingabeart ? EINGABEARTEN[z.eingabeart] : "–"}</Table.Td>
-            </Table.Tr>
-          ))}
-        </Table.Tbody>
-      </Table>
-    </Paper>
-  );
-}
+import { Anlagearten } from "./Anlagearten";
 
 function Sicherungen() {
   const [liste, setListe] = useState<Sicherung[]>([]);
@@ -210,7 +151,7 @@ export type EinstellungsSeite = (typeof EINSTELLUNGS_SEITEN)[number]["id"];
 export function Einstellungen({ seite, codeGeaendert }: { seite: EinstellungsSeite; codeGeaendert: () => void }) {
   const name = EINSTELLUNGS_SEITEN.find((s) => s.id === seite)?.name;
   return (
-    <Stack maw={900}>
+    <Stack maw={seite === "anlagearten" ? 1200 : 900}>
       <Title order={2}>Einstellungen › {name}</Title>
       {seite === "anlagearten" && <Anlagearten />}
       {seite === "sicherung" && <Sicherungen />}
