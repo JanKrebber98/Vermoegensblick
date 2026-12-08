@@ -162,6 +162,15 @@ describe("Schreiben", () => {
     expect(b.params).toEqual([7, 2, "0.20"]);
   });
 
+  it("Feldwerte: Parameter immer in Spaltenreihenfolge, egal wie das Objekt sortiert ist (KAN-289)", () => {
+    const b = feldWerte.setzen({ wert: "x", feld_id: 2, position_id: 7 });
+    expect(b.params).toEqual([7, 2, "x"]);
+  });
+
+  it("Feldwerte: ein fehlender Wert wird zu null statt zu einem fehlenden Parameter (KAN-289)", () => {
+    expect(feldWerte.setzen({ position_id: 7, feld_id: 2, wert: undefined as never }).params).toEqual([7, 2, null]);
+  });
+
   it("speichern schickt zusammengehörige Befehle in einem Aufruf (eine Transaktion)", async () => {
     ausfuehren.mockResolvedValue([]);
     const w = wertstaende.anlegen({ position_id: 2, datum: "2026-12-31", stueckzahl: "15", kurs: "10.5", betrag: null, umrechnungskurs: null });
