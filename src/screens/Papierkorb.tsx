@@ -12,6 +12,8 @@ interface Eintrag {
   id: number;
   art: string;
   name: string;
+  /** Hinweis, wenn der Eintrag nach dem Zurückholen noch nicht zu sehen ist */
+  hinweis?: string;
 }
 
 const NUR_PAPIERKORB = { wo: { im_papierkorb: true }, mitPapierkorb: true } as const;
@@ -25,7 +27,25 @@ export function Papierkorb() {
   useEffect(() => {
     let aktiv = true;
     Promise.all([
-      positionen.alle(NUR_PAPIERKORB).then((l) => l.map((p) => ({ tab: positionen, id: p.id, art: "Anlage", name: p.name }))),
+      // Eine Anlage ist erst wieder zu sehen, wenn auch ihr Konto und ihr Typ zurückgeholt sind (KAN-292).
+      Promise.all([
+        positionen.alle(NUR_PAPIERKORB),
+        konten.alle(NUR_PAPIERKORB),
+        typen.alle(NUR_PAPIERKORB),
+      ]).then(([l, k, t]) =>
+        l.map((p) => {
+          const kontoWeg = k.find((x) => x.id === p.konto_id);
+          const typWeg = t.find((x) => x.id === p.typ_id);
+          const fehlt = [kontoWeg && `das Konto „${kontoWeg.bank} – ${kontoWeg.name}“`, typWeg && `den Typ „${typWeg.name}“`].filter(Boolean);
+          return {
+            tab: positionen,
+            id: p.id,
+            art: "Anlage",
+            name: p.name,
+            hinweis: fehlt.length ? `Hol auch ${fehlt.join(" und ")} zurück, sonst bleibt die Anlage unsichtbar.` : undefined,
+          };
+        }),
+      ),
       konten.alle(NUR_PAPIERKORB).then((l) => l.map((k) => ({ tab: konten, id: k.id, art: "Konto", name: `${k.bank} – ${k.name}` }))),
       klassen.alle(NUR_PAPIERKORB).then((l) => l.map((k) => ({ tab: klassen, id: k.id, art: "Klasse", name: k.name }))),
       typen.alle(NUR_PAPIERKORB).then((l) => l.map((t) => ({ tab: typen, id: t.id, art: "Typ", name: t.name }))),
@@ -33,7 +53,11 @@ export function Papierkorb() {
         .alle(NUR_PAPIERKORB)
         .then((l) => l.map((f) => ({ tab: feldDefinitionen, id: f.id, art: "Feld", name: f.name }))),
     ])
-      .then((teile) => aktiv && setEintraege(teile.flat() as Eintrag[]))
+      .then((teile) => {
+        if (!aktiv) return;
+        const liste = teile.flat() as Eintrag[];
+        setEintraege(liste);
+      })
       .catch((e) => aktiv && setFehler(fehlertext(e)));
     return () => {
       aktiv = false;
@@ -65,7 +89,14 @@ export function Papierkorb() {
             {eintraege.map((e) => (
               <Table.Tr key={`${e.art}-${e.id}`}>
                 <Table.Td>{e.art}</Table.Td>
-                <Table.Td>{e.name}</Table.Td>
+                <Table.Td>
+                  {e.name}
+                  {e.hinweis && (
+                    <Text size="sm" c="orange.8">
+                      {e.hinweis}
+                    </Text>
+                  )}
+                </Table.Td>
                 <Table.Td ta="right">
                   <Button variant="light" onClick={() => zurueckholen(e)}>Zurückholen</Button>
                 </Table.Td>

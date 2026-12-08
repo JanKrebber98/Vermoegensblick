@@ -22,4 +22,9 @@ describe("auffällige Sprünge", () => {
     expect(auffaelligerSprung("Betrag", "100", "0")).toBeNull();
     expect(auffaelligerSprung("Betrag", "-100", "5000")).toBeNull();
   });
+
+  it("wirft nicht bei ungültigem Text (KAN-292)", () => {
+    expect(auffaelligerSprung("Kurs", "10", "")).toBeNull();
+    expect(auffaelligerSprung("Kurs", "10,5", "100")).toBeNull();
+  });
 });

@@ -3,7 +3,7 @@ import { Alert, AppShell, Button, Group, NavLink, ScrollArea, Stack, Text, Title
 import { useIdle } from "@mantine/hooks";
 import { EINSTELLUNGS_SEITEN, Einstellungen, type EinstellungsSeite } from "./Einstellungen";
 import { CODE_BESTAETIGT, einstellungLesen } from "../lib/einstellungen";
-import { rueckgaengig, useVerlauf, verlaufLeeren } from "../lib/daten/aenderungen";
+import { NichtZuruecknehmbar, rueckgaengig, useVerlauf, verlaufLeeren } from "../lib/daten/aenderungen";
 import { fehlertext } from "../lib/db";
 import { useSchriftgroesse } from "../lib/schrift";
 import { Erklaerung } from "../komponenten/Erklaerung";
@@ -44,7 +44,7 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
       const was = await rueckgaengig();
       if (was) setMeldung({ farbe: "blue", text: `Zurückgenommen: ${was}` });
     } catch (e) {
-      setMeldung({ farbe: "red", text: `Zurücknehmen hat nicht geklappt: ${fehlertext(e)}` });
+      setMeldung({ farbe: "red", text: e instanceof NichtZuruecknehmbar ? e.message : `Zurücknehmen hat nicht geklappt: ${fehlertext(e)}` });
     }
   }
 

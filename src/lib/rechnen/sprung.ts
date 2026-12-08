@@ -17,8 +17,15 @@ export function auffaelligerSprung(
   faktor = SPRUNG_FAKTOR,
 ): string | null {
   if (alt === null) return null;
-  const a = Big(alt);
-  const n = Big(neu);
+  let a: Dezimal;
+  let n: Dezimal;
+  try {
+    a = Big(alt);
+    n = Big(neu);
+  } catch {
+    // Ungültige Eingabe meldet die Eingabeprüfung selbst; hier kein Vergleich (KAN-292).
+    return null;
+  }
   if (a.eq(0) || n.eq(0) || a.lt(0) !== n.lt(0)) return null;
   const verhaeltnis = n.div(a).abs();
   if (verhaeltnis.gte(faktor)) return `${was} ${zeigeZahl(verhaeltnis, { max: 0 })}-mal höher als zuletzt. Tippfehler?`;
