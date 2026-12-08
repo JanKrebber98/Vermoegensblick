@@ -219,6 +219,29 @@ describe("Festgeld-Karte (KAN-46)", () => {
     expect(r.ok && r.ergebnis.ziel).toEqual({ position_id: 900, buchung: { datum: HEUTE, art: "einzahlung", stueckzahl: null, betrag: 1030000 } });
   });
 
+  it("umgebucht, die Einzahlung steht im Ziel schon: keine zweite Einzahlung; verlängert braucht mehr als 0 € (KAN-297)", () => {
+    const f = festgeld();
+    const r = karteAuswerten(f, "festgeld", eingabe({ festgeld: "umgebucht", betrag: "10.300", ziel: 900, zielSchonGebucht: true }), HEUTE);
+    expect(r.ok && r.ergebnis).toMatchObject({ buchungen: [{ art: "auszahlung", betrag: 1030000 }], ziel: null });
+    expect(karteAuswerten(f, "festgeld", eingabe({ festgeld: "verlaengert", betrag: "0", faellig: "01.12.2027" }), HEUTE)).toMatchObject({
+      ok: false,
+      fehler: { betrag: "Der Betrag muss größer als 0 sein." },
+    });
+    const schuld = { ...anlage("nur_betrag"), klasse: { zaehlt_als: "schuld" as const } };
+    expect(umbuchungsZiele([f, schuld], f)).toEqual([]);
+  });
+
+  it("Fremdwährung ausgezahlt: Wert 0 mit Umrechnungskurs, Auszahlung in Euro (KAN-297)", () => {
+    const f = anlage("betrag_zins_laufzeit", { waehrung: "USD", faellig_am: "2026-12-01" }, [{ betrag: 1000000, umrechnungskurs: "0.9" }]);
+    const r = karteAuswerten(f, "festgeld", eingabe({ festgeld: "ausgezahlt", betrag: "10.000", umrechnung: "0,92" }), HEUTE);
+    expect(r.ok && r.ergebnis).toMatchObject({
+      wertstand: { betrag: 0, umrechnungskurs: "0.92" },
+      buchungen: [{ art: "auszahlung", betrag: 920000 }],
+    });
+    const nachher = { ...f, staende: [...f.staende, { ...(r.ok ? r.ergebnis.wertstand : f.staende[0]), id: 99, position_id: f.position.id }] };
+    expect(zusammenfassen([nachher], null, HEUTE).ohneWert).toBe(0);
+  });
+
   it("ohne Auswahl ein Fehler", () => {
     expect(karteAuswerten(festgeld(), "festgeld", eingabe({}), HEUTE)).toMatchObject({ ok: false, fehler: { festgeld: expect.any(String) } });
   });
