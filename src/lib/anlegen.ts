@@ -14,7 +14,8 @@ import { type Eingabeart, wertVonStand } from "./rechnen/wert";
 import { feldWertLesen } from "./feldwerte";
 import type { FeldDefinition, Position, Typ } from "./daten/tabellen";
 
-function leseNennwert(roh: string): Eingabe<string> {
+/** Nennwert einer Anleihe: ein Euro-Betrag, „10.000“ heißt zehntausend. */
+export function leseNennwert(roh: string): Eingabe<string> {
   const e = leseDezimal(roh);
   if (!e.ok) return e;
   if (e.wert.lt(0)) return { ok: false, fehler: "Der Nennwert kann nicht negativ sein." };

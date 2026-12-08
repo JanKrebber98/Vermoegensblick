@@ -92,6 +92,8 @@ export interface Position {
   notiz: string | null;
   reihenfolge: number;
   im_papierkorb: boolean;
+  /** ISO-Datum, an dem die Anlage endete (z. B. Festgeld ausgezahlt); sonst null (KAN-46) */
+  beendet_am: string | null;
 }
 
 export interface FeldWert {
@@ -193,6 +195,7 @@ export const schemata = {
     notiz: spalte.text(true),
     reihenfolge: spalte.ganzzahl(),
     im_papierkorb: spalte.jaNein(),
+    beendet_am: spalte.datum(true),
   }),
   feld_wert: schema<FeldWert>({
     position_id: spalte.ganzzahl(),

@@ -2,9 +2,11 @@ import { useCallback, useEffect, useState } from "react";
 import { Alert, AppShell, Button, Group, NavLink, ScrollArea, Stack, Text, Title } from "@mantine/core";
 import { useIdle } from "@mantine/hooks";
 import { MeineAnlagen } from "./MeineAnlagen";
+import { WerteAktualisieren } from "./WerteAktualisieren";
 import { EINSTELLUNGS_SEITEN, Einstellungen, type EinstellungsSeite } from "./Einstellungen";
 import { CODE_BESTAETIGT, einstellungLesen } from "../lib/einstellungen";
 import { NichtZuruecknehmbar, rueckgaengig, useVerlauf, verlaufLeeren } from "../lib/daten/aenderungen";
+import { gedaechtnisLeeren } from "../lib/daten/aktualisieren";
 import { fehlertext } from "../lib/db";
 import { useSchriftgroesse } from "../lib/schrift";
 import { Erklaerung } from "../komponenten/Erklaerung";
@@ -17,8 +19,8 @@ const REITER = [
 ] as const;
 type ReiterId = (typeof REITER)[number]["id"];
 
-/** Was rechts angezeigt wird: einer der vier Reiter oder eine Einstellungs-Unterseite. */
-type Ansicht = { reiter: ReiterId } | { einstellung: EinstellungsSeite };
+/** Was rechts angezeigt wird: einer der vier Reiter, eine Einstellungs-Unterseite oder der Werte-Assistent. */
+type Ansicht = { reiter: ReiterId } | { einstellung: EinstellungsSeite } | { aktualisieren: { zurueck: ReiterId } };
 
 /** Nach so vielen Minuten ohne Maus oder Tastatur sperrt sich das Programm selbst. */
 const AUTO_SPERRE_MINUTEN = 15;
@@ -49,6 +51,7 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
   // Nach dem Sperren lässt sich nichts mehr zurücknehmen.
   const sperren = useCallback(() => {
     verlaufLeeren();
+    gedaechtnisLeeren();
     abmelden();
   }, [abmelden]);
 
@@ -76,6 +79,7 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
   useEffect(codePruefen, [codePruefen]);
 
   const inEinstellungen = "einstellung" in ansicht;
+  const imAssistenten = "aktualisieren" in ansicht;
   const reiter = "reiter" in ansicht ? REITER.find((r) => r.id === ansicht.reiter) : undefined;
 
   return (
@@ -109,13 +113,16 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
               </Group>
               <Text size="xs" c="dimmed">Schrift</Text>
             </Stack>
-            {/* Der Werte-Assistent folgt in einer eigenen Story; der Knopf bleibt trotzdem immer an seinem Platz.
-                Hinweise stehen sichtbar daneben, nicht nur als Tooltip (nichts Verstecktes). */}
+            {/* Hinweise stehen sichtbar daneben, nicht nur als Tooltip (nichts Verstecktes). */}
             <Stack gap={0} align="center">
-              <Button size="md" disabled>
+              <Button
+                size="md"
+                variant={imAssistenten ? "light" : "filled"}
+                onClick={() => !imAssistenten && setAnsicht({ aktualisieren: { zurueck: "reiter" in ansicht ? ansicht.reiter : "uebersicht" } })}
+              >
                 Werte aktualisieren
               </Button>
-              <Text size="xs" c="dimmed">kommt bald</Text>
+              <Text size="xs" c="dimmed">einmal im Monat</Text>
             </Stack>
             <Stack gap={0} align="center">
               <Button size="md" variant="default" onClick={sperren}>
@@ -134,7 +141,7 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
               <NavLink
                 key={r.id}
                 label={r.name}
-                active={!inEinstellungen && ansicht.reiter === r.id}
+                active={"reiter" in ansicht && ansicht.reiter === r.id}
                 onClick={() => setAnsicht({ reiter: r.id })}
                 py="md"
                 styles={{ label: { fontSize: "1.2rem" } }}
@@ -174,7 +181,9 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
               Passwort und Code kannst du einen neuen Code erzeugen und ausdrucken.
             </Alert>
           )}
-          {inEinstellungen ? (
+          {"aktualisieren" in ansicht ? (
+            <WerteAktualisieren fertig={() => setAnsicht({ reiter: ansicht.aktualisieren.zurueck })} />
+          ) : "einstellung" in ansicht ? (
             <Einstellungen seite={ansicht.einstellung} codeGeaendert={codePruefen} />
           ) : ansicht.reiter === "anlagen" ? (
             <MeineAnlagen />

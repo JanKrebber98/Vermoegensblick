@@ -29,6 +29,7 @@ describe("Zeile → Objekt", () => {
       notiz: null,
       reihenfolge: 0,
       im_papierkorb: 0,
+      beendet_am: null,
     };
     expect(ausZeile("position", schemata.position, zeile)).toEqual({ ...zeile, im_papierkorb: false });
   });
