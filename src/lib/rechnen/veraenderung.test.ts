@@ -111,6 +111,36 @@ describe("veraenderungImZeitraum", () => {
     expect(s(veraenderungImZeitraum(neu, "2026-11-30", "2026-12-31"))).toBe("10");
   });
 
+  it("Einzahlung zwischen altem Wertstand und Zeitraumanfang ist kein Gewinn (KAN-285)", () => {
+    const p: PositionDaten = {
+      art: "nur_betrag",
+      waehrung: "EUR",
+      staende: [betragStand("2026-01-01", 100000), betragStand("2026-04-01", 160000)],
+      buchungen: [b("2026-02-01", "einzahlung", 50000)],
+    };
+    expect(s(veraenderungImZeitraum(p, "2026-03-01", "2026-04-30"))).toBe("100");
+  });
+
+  it("Einzahlung vor dem ersten Wertstand, der im Zeitraum liegt, ist kein Gewinn (KAN-285)", () => {
+    const p: PositionDaten = {
+      art: "nur_betrag",
+      waehrung: "EUR",
+      staende: [betragStand("2026-03-15", 52000)],
+      buchungen: [b("2026-02-01", "einzahlung", 50000)],
+    };
+    expect(s(veraenderungImZeitraum(p, "2026-03-01", "2026-03-31"))).toBe("20");
+  });
+
+  it("Einzahlung nach dem letzten Wertstand im Zeitraum ist kein Verlust (KAN-285)", () => {
+    const p: PositionDaten = {
+      art: "nur_betrag",
+      waehrung: "EUR",
+      staende: [betragStand("2026-01-01", 100000), betragStand("2026-03-01", 100000)],
+      buchungen: [b("2026-03-15", "einzahlung", 50000)],
+    };
+    expect(s(veraenderungImZeitraum(p, "2026-03-01", "2026-03-31"))).toBe("0");
+  });
+
   it("ohne Wert am Ende: nicht berechenbar", () => {
     expect(veraenderungImZeitraum(ohneNachkauf, "2026-10-01", "2026-10-31")).toBeNull();
   });
