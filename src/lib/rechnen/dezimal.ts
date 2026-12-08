@@ -11,3 +11,21 @@ Big.DP = 20;
 Big.RM = Big.roundHalfUp;
 
 export type Dezimal = InstanceType<typeof Big>;
+
+/** Anzahl der Nachkommastellen ohne Nullen am Ende („1.50“ → 1). */
+export function nachkommastellen(d: Dezimal): number {
+  return Math.max(0, d.c.length - d.e - 1);
+}
+
+/** Cent (Ganzzahl aus der Datenbank) → Euro zum Weiterrechnen. */
+export function centZuEuro(cent: number): Dezimal {
+  if (!Number.isSafeInteger(cent)) throw new Error(`Betrag ${cent} ist keine ganze Cent-Zahl`);
+  return Big(cent).div(100);
+}
+
+/** Euro → ganze Cent, kaufmännisch gerundet; `null`, wenn der Betrag zu groß zum Speichern ist. */
+export function euroZuCent(euro: Dezimal): number | null {
+  const cent = euro.times(100).round(0);
+  if (cent.abs().gt(Number.MAX_SAFE_INTEGER)) return null;
+  return Number(cent.toFixed(0));
+}
