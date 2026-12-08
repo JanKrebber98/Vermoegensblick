@@ -329,12 +329,17 @@ export const feldWerte = {
     return zeilen.map((z) => ausZeile<FeldWert>("feld_wert", schemata.feld_wert, z));
   },
   setzen(fw: FeldWert): Befehl {
-    const { params } = zuParams("feld_wert", schemata.feld_wert, fw);
+    // Parameter fest in der Spaltenreihenfolge des SQL, nicht in der des Objekts (KAN-289)
+    const s = schemata.feld_wert;
     return {
       sql:
         "INSERT INTO feld_wert (position_id, feld_id, wert) VALUES (?, ?, ?) " +
         "ON CONFLICT (position_id, feld_id) DO UPDATE SET wert = excluded.wert",
-      params,
+      params: [
+        schreib(s.position_id, fw.position_id, "feld_wert.position_id"),
+        schreib(s.feld_id, fw.feld_id, "feld_wert.feld_id"),
+        schreib(s.wert, fw.wert, "feld_wert.wert"),
+      ],
     };
   },
 };
