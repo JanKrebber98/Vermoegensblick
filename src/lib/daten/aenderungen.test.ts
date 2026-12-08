@@ -64,7 +64,7 @@ describe("Rückgängig", () => {
     ausfuehren.mockRejectedValueOnce(new Error("FOREIGN KEY constraint failed"));
     const fehler = rueckgaengig();
     await expect(fehler).rejects.toBeInstanceOf(NichtZuruecknehmbar);
-    await expect(fehler).rejects.toThrow("„zweite“ lässt sich nicht mehr zurücknehmen");
+    await expect(fehler).rejects.toThrow("„zweite“ lässt sich nicht zurücknehmen und bleibt, wie sie ist");
     expect(await rueckgaengig()).toBe("erste");
   });
 
@@ -94,31 +94,75 @@ describe("Rückgängig", () => {
     ausfuehren.mockImplementationOnce(() => new Promise((res) => (fertig = res)));
     const laufend = aendern(papierkorb(konten, 2, true, "zweite"));
     const zurueck = rueckgaengig();
-    await Promise.resolve();
+    await vi.waitFor(() => expect(fertig).toBeDefined());
     fertig([{ aenderungen: 1, letzte_id: 0 }]);
     await laufend;
     expect(await zurueck).toBe("zweite");
   });
 
   it("Bearbeiten liest die alten Werte erst, wenn die Änderung davor gespeichert ist (KAN-292)", async () => {
-    abfrage.mockResolvedValueOnce([KONTO]).mockResolvedValueOnce([{ ...KONTO, name: "Zwischenname" }]);
+    // Die Datenbank liefert den Namen, der gerade gespeichert ist: erst nach der ersten Änderung „Zwischenname“.
+    let gespeicherterName = "Depot";
+    abfrage.mockImplementation(async () => [{ ...KONTO, name: gespeicherterName }]);
+    ausfuehren.mockImplementation(async (befehle: { params: unknown[] }[]) => {
+      await new Promise((r) => setTimeout(r, 5));
+      gespeicherterName = befehle[0].params[0] as string;
+      return [{ aenderungen: 1, letzte_id: 0 }];
+    });
     await Promise.all([
       aendern(bearbeiten(konten, 4, { name: "Zwischenname" }, "erste")),
       aendern(bearbeiten(konten, 4, { name: "Endname" }, "zweite")),
     ]);
     ausfuehren.mockClear();
     await rueckgaengig();
-    expect(ausfuehren).toHaveBeenCalledWith([{ sql: "UPDATE konto SET name = ? WHERE id = ?", params: ["Zwischenname", 4] }]);
+    expect(ausfuehren.mock.calls[0][0]).toEqual([{ sql: "UPDATE konto SET name = ? WHERE id = ?", params: ["Zwischenname", 4] }]);
   });
 
   it("eine Änderung, die beim Sperren noch speichert, kommt nicht mehr in den Verlauf (KAN-292)", async () => {
     let fertig!: (v: unknown) => void;
     ausfuehren.mockImplementationOnce(() => new Promise((res) => (fertig = res)));
     const laufend = aendern(papierkorb(konten, 4, true, "Konto entfernt"));
-    await Promise.resolve();
+    await vi.waitFor(() => expect(fertig).toBeDefined());
     verlaufLeeren();
     fertig([{ aenderungen: 1, letzte_id: 0 }]);
     await laufend;
+    expect(await rueckgaengig()).toBeNull();
+  });
+
+  it("eine vor dem Sperren angestoßene, aber noch wartende Änderung kommt nicht in den neuen Verlauf (KAN-292)", async () => {
+    let fertig!: (v: unknown) => void;
+    ausfuehren.mockImplementationOnce(() => new Promise((res) => (fertig = res)));
+    const erste = aendern(papierkorb(konten, 1, true, "läuft"));
+    const wartend = aendern(papierkorb(konten, 2, true, "wartet"));
+    await vi.waitFor(() => expect(fertig).toBeDefined());
+    verlaufLeeren();
+    fertig([{ aenderungen: 1, letzte_id: 0 }]);
+    await Promise.all([erste, wartend]);
+    expect(await rueckgaengig()).toBeNull();
+  });
+
+  it("ein vor dem Sperren angestoßenes Rückgängig tut danach nichts (KAN-292)", async () => {
+    await aendern(papierkorb(konten, 1, true, "alt"));
+    let fertig!: (v: unknown) => void;
+    ausfuehren.mockImplementationOnce(() => new Promise((res) => (fertig = res)));
+    const laufend = aendern(papierkorb(konten, 2, true, "läuft"));
+    const zurueck = rueckgaengig();
+    await vi.waitFor(() => expect(fertig).toBeDefined());
+    verlaufLeeren();
+    fertig([{ aenderungen: 1, letzte_id: 0 }]);
+    await laufend;
+    ausfuehren.mockClear();
+    expect(await zurueck).toBeNull();
+    expect(ausfuehren).not.toHaveBeenCalled();
+  });
+
+  it("nach einer gescheiterten Änderung funktioniert Rückgängig weiter (KAN-292)", async () => {
+    await aendern(papierkorb(konten, 1, true, "erste"));
+    ausfuehren.mockRejectedValueOnce(new Error("kaputt"));
+    const kaputt = aendern(papierkorb(konten, 2, true, "zweite"));
+    const zurueck = rueckgaengig();
+    await expect(kaputt).rejects.toThrow("kaputt");
+    expect(await zurueck).toBe("erste");
     expect(await rueckgaengig()).toBeNull();
   });
 

@@ -63,8 +63,9 @@ export class NichtZuruecknehmbar extends Error {}
  * Werte liest), damit sie den Stand nach allen vorherigen Änderungen sieht.
  */
 export function aendern(a: Aenderung | (() => Promise<Aenderung>)): Promise<Ergebnis[]> {
+  // Generation beim Aufruf merken: eine vor dem Sperren angestoßene Änderung gehört zum alten Verlauf.
+  const gen = generation;
   return nacheinander(async () => {
-    const gen = generation;
     const aenderung = typeof a === "function" ? await a() : a;
     const ergebnisse = await speichern(...aenderung.befehle);
     const zurueck = typeof aenderung.rueckgaengig === "function" ? aenderung.rueckgaengig(ergebnisse) : aenderung.rueckgaengig;
@@ -98,7 +99,7 @@ export function rueckgaengig(): Promise<string | null> {
         return letzte.beschreibung;
       } catch (e) {
         throw new NichtZuruecknehmbar(
-          `„${letzte.beschreibung}“ lässt sich nicht mehr zurücknehmen (${e instanceof Error ? e.message : String(e)}).`,
+          `„${letzte.beschreibung}“ lässt sich nicht zurücknehmen und bleibt, wie sie ist (${e instanceof Error ? e.message : String(e)}).`,
         );
       } finally {
         melden();
