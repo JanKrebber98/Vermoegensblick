@@ -72,6 +72,18 @@ describe("nachGruppe", () => {
     expect(summe.minus(100).abs().lt("1e-15")).toBe(true);
   });
 
+  it("Gesamtvermögen ≤ 0: kein Anteil statt negativer oder riesiger Werte (KAN-287)", () => {
+    const g = nachGruppe([p("1000", "A", "x"), p("-1500", "B", "x")], (x) => x.klasse);
+    expect(g.get("A")?.anteil).toBeNull();
+    expect(g.get("B")?.anteil).toBeNull();
+  });
+
+  it("negative Gruppe bekommt keinen Anteil (KAN-287)", () => {
+    const g = nachGruppe([p("2000", "A", "x"), p("-500", "B", "x")], (x) => x.klasse);
+    expect(g.get("A")?.anteil?.toFixed(2)).toBe("133.33");
+    expect(g.get("B")?.anteil).toBeNull();
+  });
+
   it("ohne Vermögen ist kein Anteil berechenbar", () => {
     const g = nachGruppe([p("500", "Kredite", "x", true)], (x) => x.klasse);
     expect(g.get("Kredite")?.anteil).toBeNull();

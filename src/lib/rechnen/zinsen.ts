@@ -27,13 +27,15 @@ export function zinsenProJahr(betrag: Dezimal, zinssatz: string): Dezimal {
 
 /**
  * Festgeld: der Wert bleibt der angelegte Betrag; Zinsen bis zum Stichtag (höchstens bis zur
- * Fälligkeit) und bis zur Fälligkeit werden getrennt ausgerechnet. Fehlt eine Angabe: `null`.
+ * Fälligkeit) und bis zur Fälligkeit werden getrennt ausgerechnet. Fehlt eine Angabe oder liegt
+ * die Fälligkeit vor dem Beginn: `null`.
  */
 export function festgeldZinsen(
   f: { betrag: Dezimal; zinssatz: string | null; beginn: string | null; faelligAm: string | null },
   stichtag: string,
 ): { bisHeute: Dezimal; bisFaelligkeit: Dezimal } | null {
   if (f.zinssatz === null || f.beginn === null || f.faelligAm === null) return null;
+  if (f.faelligAm < f.beginn) return null;
   const ende = stichtag < f.faelligAm ? stichtag : f.faelligAm;
   const tageBisHeute = Math.max(0, tageZwischen(f.beginn, ende));
   return {
