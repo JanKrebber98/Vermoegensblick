@@ -64,8 +64,8 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
           {warnung && <Alert color="orange" title="Hinweis">{warnung}</Alert>}
           {codeFehlt && (
             <Alert color="yellow" title="Wiederherstellungscode nicht ausgedruckt">
-              Ohne ausgedruckten Code sind die Daten verloren, wenn Sie das Passwort vergessen. Unter Einstellungen
-              können Sie einen neuen Code erzeugen und ausdrucken.
+              Ohne ausgedruckten Code sind die Daten verloren, wenn du das Passwort vergisst. Unter Einstellungen
+              kannst du einen neuen Code erzeugen und ausdrucken.
             </Alert>
           )}
           {reiter === "einstellungen" ? (

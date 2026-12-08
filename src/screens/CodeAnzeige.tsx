@@ -24,7 +24,7 @@ export function CodeAnzeige({ code, fertig }: { code: string; fertig: () => void
     <Stack>
       <Title order={2}>Wiederherstellungscode</Title>
       <Text>
-        Mit diesem Code kommen Sie an Ihre Daten, falls Sie das Passwort vergessen. Bitte ausdrucken und an einem
+        Mit diesem Code kommst du an deine Daten, falls du das Passwort vergisst. Bitte ausdrucken und an einem
         sicheren Ort aufbewahren. Ein älterer Code gilt ab jetzt nicht mehr.
       </Text>
       <div className="nur-drucken">

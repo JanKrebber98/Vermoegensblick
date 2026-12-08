@@ -43,7 +43,7 @@ export function Einrichten({ datenOrdner, fertig }: { datenOrdner: string; ferti
     <Paper withBorder p="xl" maw={560} mx="auto" mt="xl">
       <Stack>
         <Title order={2}>Willkommen bei Vermögensblick</Title>
-        <Text>Legen Sie ein Passwort fest. Ohne Passwort kann niemand Ihre Daten lesen.</Text>
+        <Text>Lege ein Passwort fest. Ohne Passwort kann niemand deine Daten lesen.</Text>
         <PasswordInput size="lg" label="Passwort" value={passwort} onChange={(e) => setPasswort(e.currentTarget.value)} autoFocus />
         <PasswordInput
           size="lg"
@@ -57,7 +57,7 @@ export function Einrichten({ datenOrdner, fertig }: { datenOrdner: string; ferti
           Passwort festlegen
         </Button>
         <Text size="sm" c="dimmed">
-          Ihre Daten werden hier gespeichert: <Code>{datenOrdner}</Code>
+          Deine Daten werden hier gespeichert: <Code>{datenOrdner}</Code>
         </Text>
       </Stack>
     </Paper>
