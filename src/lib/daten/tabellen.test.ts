@@ -181,8 +181,11 @@ describe("Schreiben", () => {
     expect(positionen.inPapierkorb(7, false).params).toEqual([0, 7]);
   });
 
-  it("Buchungen lassen sich endgültig entfernen", () => {
-    expect(buchungen.entfernen(3)).toEqual({ sql: "DELETE FROM buchung WHERE id = ?", params: [3] });
+  it("Buchungen kommen in den Papierkorb und zählen dort nicht mehr (KAN-30)", () => {
+    expect(buchungen.inPapierkorb(3)).toEqual({ sql: "UPDATE buchung SET im_papierkorb = ? WHERE id = ?", params: [1, 3] });
+    expect(buchungen.abfrageBefehl({ wo: { position_id: 2 } }).sql).toBe(
+      "SELECT id, position_id, datum, art, stueckzahl, betrag, im_papierkorb FROM buchung WHERE position_id = ? AND im_papierkorb = 0 ORDER BY datum, id",
+    );
   });
 
   it("lehnt negative Stückzahl und negativen Kurs ab (KAN-290)", () => {

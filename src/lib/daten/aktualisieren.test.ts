@@ -35,7 +35,7 @@ const anlage: AnlageDaten = {
   konto: { id: 1, bank: "Bank", name: "Konto", reihenfolge: 0 },
   klasse: null,
   staende: [{ id: 10, position_id: 5, datum: "2025-12-01", stueckzahl: null, kurs: null, betrag: 1000000, umrechnungskurs: null }],
-  buchungen: [{ id: 20, position_id: 5, datum: "2025-12-01", art: "einzahlung", stueckzahl: null, betrag: 1000000 }],
+  buchungen: [{ id: 20, position_id: 5, datum: "2025-12-01", art: "einzahlung", stueckzahl: null, betrag: 1000000, im_papierkorb: false }],
 };
 
 const ausgezahlt: KartenErgebnis = {
@@ -54,8 +54,9 @@ function datenbank(zeilen: { wertstand?: unknown[]; buchung?: Record<number, unk
     if (sql.includes("FROM position WHERE id = ?")) return [positionZeile];
     if (sql.includes("FROM wertstand WHERE id = ?")) return zeilen.wertstand ?? [];
     if (sql.includes("FROM buchung WHERE id = ?")) {
-      const z = zeilen.buchung?.[params[0] as number];
-      return z ? [z] : [];
+      // Wie aus SQLite: Ja/Nein als 0/1
+      const z = zeilen.buchung?.[params[0] as number] as Record<string, unknown> | undefined;
+      return z ? [{ ...z, im_papierkorb: z.im_papierkorb ? 1 : 0 }] : [];
     }
     if (sql.includes("MAX(id)")) return [{ max: 41 }];
     if (sql.includes("FROM einstellung")) return [{ wert: JSON.stringify({ begonnen: HEUTE, wertstand_ab: 41 }) }];
@@ -191,7 +192,7 @@ describe("Karte speichern (KAN-44, KAN-46)", () => {
     const geladen = (w: { id: number; betrag: number }, b: { id: number; betrag: number }): AnlageDaten => ({
       ...tagesgeld,
       staende: [...tagesgeld.staende, { id: w.id, position_id: 7, datum: HEUTE, stueckzahl: null, kurs: null, betrag: w.betrag, umrechnungskurs: null }],
-      buchungen: [{ id: b.id, position_id: 7, datum: HEUTE, art: "einzahlung", stueckzahl: null, betrag: b.betrag }],
+      buchungen: [{ id: b.id, position_id: 7, datum: HEUTE, art: "einzahlung", stueckzahl: null, betrag: b.betrag, im_papierkorb: false }],
     });
 
     // 1. Speichern: eingezahlt 500 €
@@ -218,5 +219,43 @@ describe("Karte speichern (KAN-44, KAN-46)", () => {
     // 5. Auch das erste Speichern zurückgenommen: die Anlage ist vergessen, „Weiter“ speichert neu
     gedaechtnisAbgleichen([tagesgeld]);
     expect(gemerkt(7)).toBeNull();
+  });
+});
+
+describe("Karte im genauen Weg: Bestand mit den Käufen und Verkäufen aus der Liste (KAN-298)", () => {
+  const depot: AnlageDaten = {
+    ...anlage,
+    position: { ...anlage.position, erfassung: "genau" },
+    typ: { id: 4, name: "ETF", eingabeart: "stueck_kurs" },
+    staende: [],
+    buchungen: [],
+  };
+  const verkauf5: KartenErgebnis = {
+    wertstand: { datum: HEUTE, stueckzahl: "5", kurs: "100", betrag: null, umrechnungskurs: null },
+    buchungen: [{ datum: HEUTE, art: "verkauf", stueckzahl: "5", betrag: 50000 }],
+    position: null,
+    ziel: null,
+    text: "Kurs",
+  };
+  function mitBuchungen(liste: unknown[]) {
+    abfrage.mockImplementation(async (sql: string) => {
+      if (sql.includes("FROM position WHERE id = ?")) return [{ ...positionZeile, erfassung: "genau" }];
+      if (sql.includes("FROM buchung WHERE position_id = ?")) return liste;
+      throw new Error(`unerwartet: ${sql}`);
+    });
+  }
+  const kauf = (id: number, stueck: string) => ({ id, position_id: 5, datum: "2026-01-01", art: "kauf", stueckzahl: stueck, betrag: 1000, im_papierkorb: 0 });
+
+  it("speichert, wenn der Verkauf gedeckt ist", async () => {
+    mitBuchungen([kauf(1, "10")]);
+    ausfuehren.mockResolvedValueOnce([{ letzte_id: 50 }, { letzte_id: 60 }]);
+    await karteSpeichern(depot, "wertpapier", LEERE_KARTE, verkauf5);
+    expect(ausfuehren).toHaveBeenCalledOnce();
+  });
+
+  it("lehnt ab, wenn danach mehr verkauft wäre als vorhanden", async () => {
+    mitBuchungen([kauf(1, "3")]);
+    await expect(karteSpeichern(depot, "wertpapier", LEERE_KARTE, verkauf5)).rejects.toThrow("5 Stück verkaufen, hattest aber nur 3 Stück");
+    expect(ausfuehren).not.toHaveBeenCalled();
   });
 });
