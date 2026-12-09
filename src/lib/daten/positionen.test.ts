@@ -167,6 +167,18 @@ describe("Einfach → genau (KAN-151)", () => {
     await expect(aendern(anlageZuGenau(5))).rejects.toThrow("nur bei Wertpapieren");
     expect(ausfuehren).not.toHaveBeenCalled();
   });
+
+  it("nicht ohne Stückzahl, sonst gäbe es keinen Kauf (KAN-300)", async () => {
+    datenbank({ staende: [ws(10, "2026-01-01", null, null, 5000)], buchungen: [bu(20, "2026-01-01", "einzahlung", null, 5000)] });
+    await expect(aendern(anlageZuGenau(5))).rejects.toThrow("keine Stückzahl");
+    expect(ausfuehren).not.toHaveBeenCalled();
+  });
+
+  it("Stück → Nennwert nicht, wenn mehr als 2 Nachkommastellen herauskämen (KAN-300)", async () => {
+    datenbank({ staende: [ws(10, "2026-01-01", "1.23456", "100")] });
+    await expect(aendern(anlageInTyp(5, 3, null))).rejects.toThrow("nicht genau als Nennwert");
+    expect(ausfuehren).not.toHaveBeenCalled();
+  });
 });
 
 describe("Entfernen (KAN-152)", () => {
