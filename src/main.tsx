@@ -4,6 +4,11 @@ import { type CSSVariablesResolver, MantineProvider, createTheme } from "@mantin
 import "@mantine/core/styles.css";
 import "./app.css";
 import App from "./App";
+import { Fehlergrenze } from "./komponenten/Fehlergrenze";
+import { protokollStarten } from "./lib/protokoll";
+
+// Unerwartete Fehler ins Fehlerprotokoll (KAN-276)
+protokollStarten();
 
 const theme = createTheme({
   primaryColor: "indigo",
@@ -26,7 +31,9 @@ const kontrast: CSSVariablesResolver = (t) => ({
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <MantineProvider theme={theme} cssVariablesResolver={kontrast} defaultColorScheme="light">
-      <App />
+      <Fehlergrenze>
+        <App />
+      </Fehlergrenze>
     </MantineProvider>
   </React.StrictMode>,
 );

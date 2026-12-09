@@ -11,6 +11,7 @@ use tauri::State;
 
 use crate::crypto::{self, DbKey, Schluesseldatei};
 use crate::db::{self, Befehl, Ergebnis, Sicherung, DB_DATEI, SCHLUESSEL_DATEI, SICHERUNGS_ORDNER};
+use crate::protokoll;
 
 pub struct Sitzung {
     pub conn: Connection,
@@ -122,8 +123,22 @@ impl AppZustand {
         Ok(())
     }
 
+    /// Schreibt einen unerwarteten Fehler ins Fehlerprotokoll (KAN-276).
+    pub fn protokollieren(&self, quelle: &str, meldung: &str) {
+        protokoll::schreiben(&self.daten_ordner, quelle, meldung, None);
+    }
+
+    /// Gibt das Ergebnis unverändert weiter und schreibt einen Fehler vorher ins Protokoll.
+    fn mitschreiben<T>(&self, quelle: &str, r: Result<T, String>) -> Result<T, String> {
+        if let Err(e) = &r {
+            self.protokollieren(quelle, e);
+        }
+        r
+    }
+
     fn warnen(&self, text: String) {
         eprintln!("{text}");
+        self.protokollieren("warnung", &text);
         if let Ok(mut w) = self.warnung.lock() {
             *w = Some(text);
         }
@@ -147,8 +162,10 @@ impl AppZustand {
     }
 
     fn anmelden(&self, key: DbKey) -> Result<(), String> {
-        let conn = db::oeffnen(&self.db_pfad(), &key).map_err(|e| e.to_string())?;
-        self.sitzung_starten(conn)
+        let r = db::oeffnen(&self.db_pfad(), &key)
+            .map_err(|e| e.to_string())
+            .and_then(|conn| self.sitzung_starten(conn));
+        self.mitschreiben("anmelden", r)
     }
 
     fn ist_entsperrt(&self) -> Result<bool, String> {
@@ -230,7 +247,9 @@ pub async fn einrichten(zustand: State<'_, AppZustand>, passwort: String) -> Res
         let _ = std::fs::remove_file(zustand.db_pfad());
         let _ = std::fs::remove_file(zustand.schluessel_pfad());
         let _ = std::fs::remove_dir_all(zustand.daten_ordner.join(SICHERUNGS_ORDNER));
-        return Err(format!("Einrichten fehlgeschlagen, bitte erneut versuchen: {fehler}"));
+        let text = format!("Einrichten fehlgeschlagen, bitte erneut versuchen: {fehler}");
+        zustand.protokollieren("einrichten", &text);
+        return Err(text);
     }
     Ok(e.wiederherstellungscode)
 }
@@ -301,28 +320,38 @@ pub async fn neuer_wiederherstellungscode(zustand: State<'_, AppZustand>, passwo
 
 #[tauri::command(async)]
 pub fn abfrage(zustand: State<'_, AppZustand>, befehl: Befehl) -> Result<Vec<Map<String, JsonValue>>, String> {
-    zustand.mit_sitzung(|s| db::abfrage(&s.conn, &befehl).map_err(|e| e.to_string()))
+    let r = zustand.mit_sitzung(|s| db::abfrage(&s.conn, &befehl).map_err(|e| e.to_string()));
+    zustand.mitschreiben("befehl abfrage", r)
 }
 
 #[tauri::command(async)]
 pub fn ausfuehren(zustand: State<'_, AppZustand>, befehle: Vec<Befehl>) -> Result<Vec<Ergebnis>, String> {
-    zustand.mit_sitzung(|s| db::ausfuehren(&mut s.conn, &befehle).map_err(|e| e.to_string()))
+    let r = zustand.mit_sitzung(|s| db::ausfuehren(&mut s.conn, &befehle).map_err(|e| e.to_string()));
+    zustand.mitschreiben("befehl ausfuehren", r)
 }
 
 #[tauri::command(async)]
 pub fn sichern(zustand: State<'_, AppZustand>) -> Result<Sicherung, String> {
     let ordner = zustand.daten_ordner.join(SICHERUNGS_ORDNER);
-    zustand.mit_sitzung(|s| {
+    let r = zustand.mit_sitzung(|s| {
         let sicherung = db::sichern(&s.conn, &zustand.daten_ordner, &ordner).map_err(|e| e.to_string())?;
         // Aufräumen darf scheitern, die Sicherung ist trotzdem gültig.
         let _ = db::aufraeumen(&ordner);
         Ok(sicherung)
-    })
+    });
+    zustand.mitschreiben("sicherung", r)
 }
 
 #[tauri::command(async)]
 pub fn sicherungen(zustand: State<'_, AppZustand>) -> Result<Vec<Sicherung>, String> {
-    db::sicherungen_auflisten(&zustand.daten_ordner.join(SICHERUNGS_ORDNER)).map_err(|e| e.to_string())
+    let r = db::sicherungen_auflisten(&zustand.daten_ordner.join(SICHERUNGS_ORDNER)).map_err(|e| e.to_string());
+    zustand.mitschreiben("sicherungen", r)
+}
+
+/// Fehler aus der Oberfläche (Absturz, unbehandelte Promise) ins Protokoll; scheitert nie.
+#[tauri::command(async)]
+pub fn fehler_melden(zustand: State<'_, AppZustand>, quelle: String, meldung: String, stapel: Option<String>) {
+    protokoll::schreiben(&zustand.daten_ordner, &quelle, &meldung, stapel.as_deref());
 }
 
 #[tauri::command]
