@@ -529,7 +529,13 @@ function SchrittMenge({ e, setze, fehler }: { e: AnlageEingabe; setze: (a: Parti
 
 // ---------------------------------------------------------------- Weitere Angaben (freiwillig)
 
-function SchrittFelder(props: { felder: FeldDefinition[]; werte: Record<number, string>; setze: (w: Record<number, string>) => void; fehler: Fehler }) {
+/** Eigene Felder als Eingaben; auch beim Bearbeiten einer Anlage (KAN-148). */
+export function SchrittFelder(props: {
+  felder: FeldDefinition[];
+  werte: Record<number, string>;
+  setze: (w: Record<number, string>) => void;
+  fehler: Partial<Record<`feld${number}`, string>>;
+}) {
   const { felder, werte } = props;
   const setze = (id: number, wert: string | null) => {
     const neu = { ...werte };

@@ -27,6 +27,42 @@ export function leseNennwert(roh: string): Eingabe<string> {
 export const istWertpapier = (art: Eingabeart) => art === "stueck_kurs" || art === "nennwert_kurs_prozent";
 export const mitZins = (art: Eingabeart) => art === "betrag_zins" || art === "betrag_zins_laufzeit";
 
+/**
+ * Zinssatz (Betrags-Arten mit Zins) sowie Beginn und Fälligkeit (Festgeld): freiwillig, aber wenn
+ * angegeben, dann gültig. Fehler landen in `fehler` (auch beim Bearbeiten, KAN-28).
+ */
+export function leseZinsUndLaufzeit(
+  art: Eingabeart,
+  e: { zinssatz: string; beginn: string; faellig: string },
+  heute: string,
+  fehler: Partial<Record<"zinssatz" | "beginn" | "faellig", string>>,
+): { zinssatz: string | null; beginn: string | null; faellig: string | null } {
+  let zinssatz: string | null = null;
+  let beginn: string | null = null;
+  let faellig: string | null = null;
+  if (mitZins(art) && e.zinssatz.trim()) {
+    const z = leseDezimal(e.zinssatz);
+    if (!z.ok) fehler.zinssatz = z.fehler;
+    else if (z.wert.abs().gte(100)) fehler.zinssatz = "Bitte gib den Zinssatz in Prozent an, z. B. 3,25.";
+    else if (nachkommastellen(z.wert) > 4) fehler.zinssatz = "Höchstens 4 Stellen nach dem Komma.";
+    else zinssatz = z.wert.toString();
+  }
+  if (art === "betrag_zins_laufzeit") {
+    if (e.beginn.trim()) {
+      const d = leseDatum(e.beginn, heute);
+      if (!d.ok) fehler.beginn = d.fehler;
+      else beginn = d.wert;
+    }
+    if (e.faellig.trim()) {
+      const d = leseDatum(e.faellig, heute);
+      if (!d.ok) fehler.faellig = d.fehler;
+      else if (beginn && d.wert <= beginn) fehler.faellig = "Die Fälligkeit muss nach dem Beginn liegen.";
+      else faellig = d.wert;
+    }
+  }
+  return { zinssatz, beginn, faellig };
+}
+
 /** Was der Nutzer eintippt, so wie es in den Feldern steht. */
 export interface AnlageEingabe {
   typ: Pick<Typ, "id" | "eingabeart"> | null;
@@ -127,29 +163,7 @@ export function anlagePruefen(
   }
 
   // Zins und Laufzeit: freiwillig, aber wenn angegeben, dann gültig
-  let zinssatz: string | null = null;
-  let beginn: string | null = null;
-  let faellig: string | null = null;
-  if (mitZins(art) && e.zinssatz.trim()) {
-    const z = leseDezimal(e.zinssatz);
-    if (!z.ok) fehler.zinssatz = z.fehler;
-    else if (z.wert.abs().gte(100)) fehler.zinssatz = "Bitte gib den Zinssatz in Prozent an, z. B. 3,25.";
-    else if (nachkommastellen(z.wert) > 4) fehler.zinssatz = "Höchstens 4 Stellen nach dem Komma.";
-    else zinssatz = z.wert.toString();
-  }
-  if (art === "betrag_zins_laufzeit") {
-    if (e.beginn.trim()) {
-      const d = leseDatum(e.beginn, heute);
-      if (!d.ok) fehler.beginn = d.fehler;
-      else beginn = d.wert;
-    }
-    if (e.faellig.trim()) {
-      const d = leseDatum(e.faellig, heute);
-      if (!d.ok) fehler.faellig = d.fehler;
-      else if (beginn && d.wert <= beginn) fehler.faellig = "Die Fälligkeit muss nach dem Beginn liegen.";
-      else faellig = d.wert;
-    }
-  }
+  const { zinssatz, beginn, faellig } = leseZinsUndLaufzeit(art, e, heute, fehler);
 
   // Aktueller Wert in Cent: Vorschlag für den Kaufwert
   const stand = { datum: heute, stueckzahl, kurs, betrag, umrechnungskurs: null };

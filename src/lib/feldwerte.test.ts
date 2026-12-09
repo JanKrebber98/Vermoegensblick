@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { feldWertAnzeigen, feldWertLesen } from "./feldwerte";
+import { feldWertAnzeigen, feldWertLesen, feldWertAlsEingabe } from "./feldwerte";
 
 describe("Feldwerte speichern (KAN-42)", () => {
   it("Betrag-Felder als ganze Cent", () => {
@@ -41,5 +41,22 @@ describe("Feldwerte anzeigen", () => {
     expect(feldWertAnzeigen("datum", "2027-03-15")).toBe("15.03.2027");
     expect(feldWertAnzeigen("ja_nein", "1")).toBe("Ja");
     expect(feldWertAnzeigen("text", null)).toBe("–");
+  });
+});
+
+describe("Gespeicherter Wert zurück ins Eingabefeld (KAN-148)", () => {
+  it("lässt sich unverändert wieder lesen", () => {
+    const faelle: [Parameters<typeof feldWertAlsEingabe>[0], string][] = [
+      ["text", "Notiz"],
+      ["zahl", "1.5"],
+      ["prozent", "0.2"],
+      ["betrag", "129950"],
+      ["datum", "2027-03-15"],
+      ["ja_nein", "0"],
+    ];
+    for (const [art, wert] of faelle) {
+      expect(feldWertLesen(art, feldWertAlsEingabe(art, wert))).toEqual({ ok: true, wert });
+    }
+    expect(feldWertAlsEingabe("betrag", null)).toBe("");
   });
 });
