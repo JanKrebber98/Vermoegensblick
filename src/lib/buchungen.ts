@@ -51,17 +51,28 @@ export function zeigeMenge(art: Eingabeart, stueck: Dezimal | string): string {
  * Erster Tag, an dem mehr verkauft ist als vorhanden; `null`, wenn alles aufgeht.
  * Die Reihenfolge ist die des Rechenkerns: nach Datum, am selben Tag in Listenreihenfolge.
  */
-export function bestandsfehler(buchungen: readonly Buchung[]): { datum: string; vorhanden: string; verkauft: string } | null {
+export interface Bestandsfehler {
+  datum: string;
+  vorhanden: string;
+  verkauft: string;
+  /** Am selben Tag steht ein Kauf erst nach dem Verkauf (zuletzt eingetragen) */
+  kaufDanachAmTag: boolean;
+}
+
+export function bestandsfehler(buchungen: readonly Buchung[]): Bestandsfehler | null {
   const geordnet = buchungen
     .map((b, i) => ({ b, i }))
     .sort((x, y) => (x.b.datum < y.b.datum ? -1 : x.b.datum > y.b.datum ? 1 : x.i - y.i))
     .map(({ b }) => b);
   let stueck = Big(0);
-  for (const b of geordnet) {
+  for (const [i, b] of geordnet.entries()) {
     if (b.stueckzahl === null) continue;
     if (b.art === "kauf") stueck = stueck.plus(b.stueckzahl);
     else if (b.art === "verkauf") {
-      if (Big(b.stueckzahl).gt(stueck)) return { datum: b.datum, vorhanden: stueck.toString(), verkauft: b.stueckzahl };
+      if (Big(b.stueckzahl).gt(stueck)) {
+        const kaufDanachAmTag = geordnet.slice(i + 1).some((x) => x.datum === b.datum && x.art === "kauf");
+        return { datum: b.datum, vorhanden: stueck.toString(), verkauft: b.stueckzahl, kaufDanachAmTag };
+      }
       stueck = stueck.minus(b.stueckzahl);
     }
   }
@@ -69,11 +80,15 @@ export function bestandsfehler(buchungen: readonly Buchung[]): { datum: string; 
 }
 
 /** Meldung für den Nutzer, wenn mehr verkauft würde als vorhanden (Du-Form). */
-export function bestandsMeldung(art: Eingabeart, f: { datum: string; vorhanden: string; verkauft: string }): string {
-  return (
-    `Am ${zeigeDatum(f.datum)} würdest du ${zeigeMenge(art, f.verkauft)} verkaufen, hattest an dem Tag aber nur ${zeigeMenge(art, f.vorhanden)}. ` +
-    "Prüf bitte Datum und Menge der Käufe und Verkäufe."
-  );
+export function bestandsMeldung(art: Eingabeart, f: Bestandsfehler): string {
+  const satz = `Am ${zeigeDatum(f.datum)} würdest du ${zeigeMenge(art, f.verkauft)} verkaufen, hattest aber nur ${zeigeMenge(art, f.vorhanden)}. `;
+  if (f.kaufDanachAmTag) {
+    return (
+      satz +
+      "Käufe und Verkäufe am selben Tag zählen in der Reihenfolge, in der du sie eingetragen hast. Trag den Kauf zuerst ein, dann den Verkauf."
+    );
+  }
+  return satz + "Prüf bitte Datum und Menge der Käufe und Verkäufe.";
 }
 
 /**

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   aenderungPruefen,
   bestandsfehler,
+  bestandsMeldung,
   buchungPruefen,
   buchungText,
   type BuchungEingabe,
@@ -27,12 +28,14 @@ describe("Bestand prüfen (KAN-155)", () => {
 
   it("meldet den ersten Tag, an dem mehr verkauft ist als vorhanden", () => {
     const f = bestandsfehler([kauf(1, "2026-03-01", "10", 1000), verkauf(2, "2026-02-01", "4", 500)]);
-    expect(f).toEqual({ datum: "2026-02-01", vorhanden: "0", verkauft: "4" });
+    expect(f).toEqual({ datum: "2026-02-01", vorhanden: "0", verkauft: "4", kaufDanachAmTag: false });
   });
 
   it("am selben Tag zählt die Reihenfolge der Liste", () => {
     expect(bestandsfehler([kauf(1, "2026-01-01", "5", 500), verkauf(2, "2026-01-01", "5", 600)])).toBeNull();
-    expect(bestandsfehler([verkauf(1, "2026-01-01", "5", 600), kauf(2, "2026-01-01", "5", 500)])).not.toBeNull();
+    const f = bestandsfehler([verkauf(1, "2026-01-01", "5", 600), kauf(2, "2026-01-01", "5", 500)]);
+    expect(f?.kaufDanachAmTag).toBe(true);
+    expect(bestandsMeldung("stueck_kurs", f!)).toContain("Trag den Kauf zuerst ein, dann den Verkauf.");
   });
 
   it("rechnet mit Nachkommastellen exakt", () => {
@@ -55,7 +58,7 @@ describe("Liste mit einer Änderung", () => {
 
   it("den Kauf entfernen, von dem später verkauft wurde: abgelehnt mit Meldung", () => {
     expect(aenderungPruefen("stueck_kurs", alle, 1, null)).toBe(
-      "Am 01.03.2026 würdest du 5 Stück verkaufen, hattest an dem Tag aber nur 0 Stück. Prüf bitte Datum und Menge der Käufe und Verkäufe.",
+      "Am 01.03.2026 würdest du 5 Stück verkaufen, hattest aber nur 0 Stück. Prüf bitte Datum und Menge der Käufe und Verkäufe.",
     );
     expect(aenderungPruefen("stueck_kurs", alle, 3, null)).toBeNull();
   });
@@ -103,7 +106,7 @@ describe("Eingaben prüfen", () => {
     const r = buchungPruefen(eingabe({ art: "verkauf", datum: "01.06.2026", stueck: "11" }), "stueck_kurs", andere, null, HEUTE);
     expect(r).toEqual({
       ok: false,
-      fehler: { stueck: "Am 01.06.2026 würdest du 11 Stück verkaufen, hattest an dem Tag aber nur 10 Stück. Prüf bitte Datum und Menge der Käufe und Verkäufe." },
+      fehler: { stueck: "Am 01.06.2026 würdest du 11 Stück verkaufen, hattest aber nur 10 Stück. Prüf bitte Datum und Menge der Käufe und Verkäufe." },
     });
     expect(buchungPruefen(eingabe({ art: "verkauf", datum: "01.06.2026", stueck: "10" }), "stueck_kurs", andere, null, HEUTE).ok).toBe(true);
   });

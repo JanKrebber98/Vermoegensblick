@@ -16,7 +16,8 @@ import {
   zusammenfassen,
 } from "../lib/buchungen";
 import { useVerlauf } from "../lib/daten/aenderungen";
-import { buchungAendern, buchungAnlegen, buchungEntfernen, buchungenDerAnlage } from "../lib/daten/buchungen";
+import { vomAssistenten } from "../lib/daten/aktualisieren";
+import { buchungAendern, buchungAnlegen, buchungEntfernen, buchungenDerAnlage, VOM_ASSISTENTEN } from "../lib/daten/buchungen";
 import { type BuchungZeile, type Position, positionen, typen, wertstaende } from "../lib/daten/tabellen";
 import { zeigeBetrag, zeigeDatum, zeigeZahl } from "../lib/rechnen/anzeige";
 import { type Dezimal, euroZuCent } from "../lib/rechnen/dezimal";
@@ -84,6 +85,8 @@ export function Buchungen({ positionId, zurueck }: { positionId: number; zurueck
   const anleihe = art === "nennwert_kurs_prozent";
   const anlage = { id: daten.position.id, name: daten.position.name, eingabeart: art };
   const zusammen = zusammenfassen(daten.buchungen, heute);
+  // Eine Anlage im Papierkorb lässt sich ansehen, aber nicht bebuchen (KAN-298)
+  const bebuchbar = !daten.position.im_papierkorb;
   // Neueste oben, wie auf dem Kontoauszug; am selben Tag die zuletzt eingetragene oben
   const liste = [...daten.buchungen].reverse();
 
@@ -96,6 +99,12 @@ export function Buchungen({ positionId, zurueck }: { positionId: number; zurueck
         </Alert>
       )}
 
+      {!bebuchbar && <Alert color="yellow">Diese Anlage liegt im Papierkorb. Hol sie zuerst zurück, dann kannst du hier wieder etwas eintragen.</Alert>}
+      {!zusammen && (
+        <Alert color="red">
+          Die Käufe und Verkäufe gehen nicht auf: Irgendwann ist mehr verkauft, als vorhanden war. Prüf bitte Datum und Menge der Einträge unten.
+        </Alert>
+      )}
       {zusammen && (
         <Paper withBorder p="lg">
           <SimpleGrid cols={{ base: 2, md: zusammen.mitVerkauf ? 4 : 3 }}>
@@ -120,7 +129,7 @@ export function Buchungen({ positionId, zurueck }: { positionId: number; zurueck
       )}
 
       <Paper withBorder p="lg">
-        <Group mb="md">
+        <Group mb="md" display={bebuchbar ? undefined : "none"}>
           <Button size="md" onClick={() => setDialog({ buchung: null, art: "kauf" })}>
             Kauf eintragen
           </Button>
@@ -153,12 +162,17 @@ export function Buchungen({ positionId, zurueck }: { positionId: number; zurueck
                     <Table.Td ta="right">{zeigeBetrag(b.betrag)}</Table.Td>
                     <Table.Td ta="right">{preis === null ? "" : anleihe ? `${zeigeZahl(preis, { min: 2, max: 4 })} %` : euro(preis)}</Table.Td>
                     <Table.Td>
-                      {istHandel(b) && (
+                      {istHandel(b) && bebuchbar && vomAssistenten(b.id) && (
+                        <Text size="sm" c="dimmed" maw={320}>
+                          {VOM_ASSISTENTEN}
+                        </Text>
+                      )}
+                      {istHandel(b) && bebuchbar && !vomAssistenten(b.id) && (
                         <Group gap="xs" justify="flex-end" wrap="nowrap">
                           <Button variant="default" onClick={() => setDialog({ buchung: b, art: b.art })}>
                             Ändern
                           </Button>
-                          <Button variant="subtle" color="red" onClick={() => los(() => buchungEntfernen(anlage, b))}>
+                          <Button variant="subtle" color="red" onClick={() => los(() => buchungEntfernen(anlage, b.id))}>
                             Entfernen
                           </Button>
                         </Group>
