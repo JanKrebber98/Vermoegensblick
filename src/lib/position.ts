@@ -5,13 +5,14 @@
 // - Name ist Pflicht; ISIN nur bei Wertpapieren; Zins und Laufzeit wie beim Anlegen freiwillig.
 // - Einfach → genau (KAN-151, Entscheidung Jan 09.12.2026): Der Verlauf wird treu übernommen. Jede
 //   Änderung der Stückzahl in den Wertständen wird ein Kauf oder Verkauf am selben Tag; der Betrag ist
-//   die Änderung des Kaufwerts an diesem Tag (Ein- minus Auszahlungen). Verkäufe bekommen so den
+//   die Änderung des Kaufwerts an diesem Tag (Ein- minus Auszahlungen). Verkäufe bekommen den
 //   anteiligen Kaufwert als Erlös, also 0 € realisierten Gewinn: der einfache Weg kennt keinen Erlös.
+//   Was sonst am Kaufwert geändert wurde, bleibt eine Ein- oder Auszahlung am selben Tag (KAN-300).
 // - Anderer Typ (KAN-150): gleiche Eingabeart → nur der Typ ändert sich. Sonst werden die Wertstände
 //   (und im genauen Weg die Buchungen) umgerechnet, damit der Verlauf gleich bleibt; fehlt etwas für
 //   die neue Art (Stückzahl und Kurs), fragt das Programm danach.
 import { istWertpapier, leseNennwert, leseZinsUndLaufzeit } from "./anlegen";
-import { feldWertLesen } from "./feldwerte";
+import { feldWertAlsEingabe, feldWertLesen } from "./feldwerte";
 import type { FeldDefinition, Position } from "./daten/tabellen";
 import { Big, euroZuCent } from "./rechnen/dezimal";
 import { type Buchung, einstandAm } from "./rechnen/einstand";
@@ -52,6 +53,8 @@ export function angabenPruefen(
   const feldwerte: { feld_id: number; wert: string | null }[] = [];
   for (const f of felder) {
     const roh = e.felder[f.id] ?? "";
+    // Unverändert lassen geht immer, auch wenn der alte Wert nicht mehr zur Feldart passt (KAN-300)
+    if (roh === feldWertAlsEingabe(f.feldart, altFelder[f.id] ?? null)) continue;
     // Ein leeres Ja/Nein-Feld bleibt leer, statt still „Nein“ zu speichern.
     const w = f.feldart === "ja_nein" && roh === "" ? ({ ok: true, wert: null } as const) : feldWertLesen(f.feldart, roh, f.auswahlwerte, heute);
     if (!w.ok) fehler[`feld${f.id}`] = w.fehler;
@@ -86,8 +89,13 @@ function geordnet<T extends { datum: string }>(liste: readonly T[]): T[] {
 
 /**
  * Käufe und Verkäufe aus dem Verlauf im einfachen Weg. `buchungen` sind die Ein- und Auszahlungen
- * (Kaufwert); Kaufwert-Änderungen an Tagen ohne Stückzahl-Änderung kommen zum nächsten Kauf (danach
- * zum letzten), damit der Einstand stimmt.
+ * (Kaufwert). Je Tag:
+ * - Stückzahl gestiegen: Kauf über die gestiegene Menge; Betrag = Kaufwert-Änderung des Tages (ist sie
+ *   negativ, 0 € und der Rest als Auszahlung).
+ * - Stückzahl gesunken: Verkauf mit dem anteiligen Kaufwert als Erlös (0 € realisiert); was die
+ *   Kaufwert-Änderung des Tages davon abweicht, wird eine Ein- oder Auszahlung am selben Tag.
+ * - Nur der Kaufwert geändert: Ein- oder Auszahlung am selben Tag, wie im einfachen Weg.
+ * So bleiben Einstand, Zuflüsse je Tag und damit Verlauf und Veränderung gleich.
  */
 export function kaeufeAusVerlauf(staende: readonly Wertstand[], buchungen: readonly Buchung[]): Buchung[] {
   const netto = new Map<string, number>();
@@ -95,38 +103,32 @@ export function kaeufeAusVerlauf(staende: readonly Wertstand[], buchungen: reado
     const v = b.art === "einzahlung" ? b.betrag : b.art === "auszahlung" ? -b.betrag : 0;
     netto.set(b.datum, (netto.get(b.datum) ?? 0) + v);
   }
+  // Stückzahl je Tag (bei mehreren Ständen am Tag der letzte)
+  const stueckAm = new Map<string, string>();
+  for (const s of geordnet(staende)) if (s.stueckzahl !== null) stueckAm.set(s.datum, s.stueckzahl);
+  const tage = [...new Set([...stueckAm.keys(), ...netto.keys()])].sort();
+
   const ergebnis: Buchung[] = [];
+  const zahlung = (datum: string, n: number) => {
+    if (n !== 0) ergebnis.push({ datum, art: n > 0 ? "einzahlung" : "auszahlung", stueckzahl: null, betrag: Math.abs(n) });
+  };
   let stueck = Big(0);
-  let offen = 0; // Kaufwert-Änderungen ohne Stückzahl-Änderung, noch nicht verbucht
-  const tage = new Set<string>();
-  for (const s of geordnet(staende)) {
-    if (s.stueckzahl === null) continue;
-    const diff = Big(s.stueckzahl).minus(stueck);
-    if (diff.eq(0)) continue;
-    // Kaufwert-Änderungen bis zu diesem Tag, die noch keinem Kauf/Verkauf gehören
-    for (const [datum, v] of netto) {
-      if (datum <= s.datum && !tage.has(datum)) {
-        tage.add(datum);
-        offen += v;
-      }
-    }
+  for (const datum of tage) {
+    const n = netto.get(datum) ?? 0;
+    const st = stueckAm.get(datum);
+    const diff = st === undefined ? Big(0) : Big(st).minus(stueck);
     if (diff.gt(0)) {
-      ergebnis.push({ datum: s.datum, art: "kauf", stueckzahl: diff.toString(), betrag: Math.max(offen, 0) });
-      offen = Math.min(offen, 0);
+      ergebnis.push({ datum, art: "kauf", stueckzahl: diff.toString(), betrag: Math.max(n, 0) });
+      zahlung(datum, Math.min(n, 0));
+    } else if (diff.lt(0)) {
+      const e = einstandAm(ergebnis, datum);
+      const anteil = e.ok && !e.stueck.eq(0) ? (euroZuCent(e.einstand.times(diff.abs()).div(e.stueck)) ?? 0) : 0;
+      ergebnis.push({ datum, art: "verkauf", stueckzahl: diff.abs().toString(), betrag: Math.max(anteil, 0) });
+      zahlung(datum, n + Math.max(anteil, 0));
     } else {
-      // Erlös = anteiliger Kaufwert (Durchschnittskosten), damit nichts als Gewinn erscheint
-      const e = einstandAm(ergebnis, s.datum);
-      const anteil = e.ok && !e.stueck.eq(0) ? euroZuCent(e.einstand.times(diff.abs()).div(e.stueck)) ?? 0 : 0;
-      ergebnis.push({ datum: s.datum, art: "verkauf", stueckzahl: diff.abs().toString(), betrag: anteil });
-      offen += anteil;
+      zahlung(datum, n);
     }
-    stueck = Big(s.stueckzahl);
-  }
-  // Was übrig ist (z. B. Kaufwert nach dem letzten Stand korrigiert), kommt zum letzten Kauf.
-  for (const [datum, v] of netto) if (!tage.has(datum)) offen += v;
-  if (offen !== 0) {
-    const letzter = [...ergebnis].reverse().find((b) => b.art === "kauf");
-    if (letzter) letzter.betrag = Math.max(letzter.betrag + offen, 0);
+    if (st !== undefined) stueck = Big(st);
   }
   return ergebnis;
 }
@@ -154,9 +156,18 @@ export function wechselArt(von: Eingabeart, nach: Eingabeart): Wechsel {
   return { art: "betrag" };
 }
 
-/** Wertstände für die neue Eingabeart; `null` an einer Stelle heißt: dieser Stand bleibt, wie er ist. */
-export function staendeUmrechnen(staende: readonly Wertstand[], von: Eingabeart, w: Wechsel): (Wertstand | null)[] {
-  return staende.map((s) => {
+/**
+ * Wertstände für die neue Eingabeart; `null` an einer Stelle heißt: dieser Stand bleibt, wie er ist.
+ * `genau`: die Buchungen im genauen Weg; dann zählt beim Wechsel zur Betrags-Art die Stückzahl laut
+ * Buchungen am Tag des Stands, wie beim Wert (KAN-299, KAN-300).
+ */
+export function staendeUmrechnen(staende: readonly Wertstand[], von: Eingabeart, w: Wechsel, genau?: readonly Buchung[]): (Wertstand | null)[] {
+  return staende.map((s0) => {
+    let s = s0;
+    if (w.art === "zu_betrag" && genau && s.stueckzahl !== null) {
+      const e = einstandAm(genau, s.datum);
+      if (e.ok) s = { ...s, stueckzahl: e.stueck.toString() };
+    }
     if (w.art === "wertpapier") {
       if (s.stueckzahl === null) return null;
       const st = Big(s.stueckzahl);
@@ -166,7 +177,7 @@ export function staendeUmrechnen(staende: readonly Wertstand[], von: Eingabeart,
       if (s.betrag !== null && (s.stueckzahl === null || s.kurs === null)) return null;
       // Wert in der Währung der Anlage (ohne Umrechnungskurs, der bleibt im Stand)
       const wert = wertVonStand(von, "EUR", { ...s, umrechnungskurs: null });
-      return wert === null ? null : { ...s, betrag: euroZuCent(wert) ?? null };
+      return wert === null ? null : { ...s0, betrag: euroZuCent(wert) ?? null };
     }
     return null;
   });
@@ -174,7 +185,8 @@ export function staendeUmrechnen(staende: readonly Wertstand[], von: Eingabeart,
 
 /**
  * Buchungen für die neue Eingabeart. Wertpapier ↔ Wertpapier: Mengen umrechnen. Genauer Weg → Betrags-Art:
- * jede Änderung des Einstands wird eine Ein- oder Auszahlung am selben Tag (realisierte Gewinne entfallen).
+ * ein Kauf wird eine Einzahlung, ein Verkauf eine Auszahlung über denselben Betrag (KAN-300). So bleiben
+ * die Zuflüsse je Tag und der Gewinn insgesamt gleich; realisierte Gewinne stecken danach im Kaufwert.
  */
 export function buchungenUmrechnen(buchungen: readonly Buchung[], w: Wechsel): (Buchung | null)[] {
   if (w.art === "wertpapier") {
@@ -185,16 +197,9 @@ export function buchungenUmrechnen(buchungen: readonly Buchung[], w: Wechsel): (
     });
   }
   if (w.art !== "zu_betrag") return buchungen.map(() => null);
-  let vorher = 0;
-  return buchungen.map((b, i) => {
-    if (b.art !== "kauf" && b.art !== "verkauf") return null;
-    // Einstand nach dieser Buchung (in Listenreihenfolge, wie der Rechenkern)
-    const e = einstandAm(buchungen.slice(0, i + 1), "9999-12-31");
-    const nachher = e.ok ? (euroZuCent(e.einstand) ?? 0) : vorher;
-    const diff = nachher - vorher;
-    vorher = nachher;
-    return { datum: b.datum, art: diff >= 0 ? "einzahlung" : "auszahlung", stueckzahl: null, betrag: Math.abs(diff) };
-  });
+  return buchungen.map((b) =>
+    b.art === "kauf" || b.art === "verkauf" ? { datum: b.datum, art: b.art === "kauf" ? "einzahlung" : "auszahlung", stueckzahl: null, betrag: b.betrag } : null,
+  );
 }
 
 /** Stückzahl (bzw. Nennwert) und Kurs heute, wenn eine Betrags-Art zum Wertpapier wird. */
@@ -207,7 +212,7 @@ export function heutePruefen(
   const s: Eingabe<string> = nennwert ? leseNennwert(e.stueck) : leseStueckzahl(e.stueck);
   if (!e.stueck.trim()) fehler.stueck = nennwert ? "Bitte gib den Nennwert ein." : "Bitte gib die Stückzahl ein.";
   else if (!s.ok) fehler.stueck = s.fehler;
-  else if (Big(s.wert).eq(0)) fehler.stueck = "Die Stückzahl muss größer als 0 sein.";
+  else if (Big(s.wert).eq(0)) fehler.stueck = nennwert ? "Der Nennwert muss größer als 0 sein." : "Die Stückzahl muss größer als 0 sein.";
   const k = leseKurs(e.kurs);
   if (!e.kurs.trim()) fehler.kurs = "Bitte gib den aktuellen Kurs ein.";
   else if (!k.ok) fehler.kurs = k.fehler;

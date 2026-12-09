@@ -1,6 +1,6 @@
 // Eine Anlage nachträglich ändern (KAN-28): Angaben und eigene Felder, anderes Konto, anderer Typ,
 // Wechsel von einfach auf genau, entfernen. Jede Änderung lässt sich mit „Rückgängig“ zurücknehmen.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Group, Modal, Paper, Select, Stack, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { fehlertext } from "../lib/db";
 import { istWertpapier, mitZins } from "../lib/anlegen";
@@ -50,7 +50,11 @@ export function AnlageBearbeiten({ positionId, zurueck }: { positionId: number; 
       return { position, typ, typen: alleTypen, klassen: kl, konten: k, felder, werte: Object.fromEntries(werte.map((w) => [w.feld_id, w.wert])) };
     })()
       .then((d) => aktiv && setDaten(d))
-      .catch((e) => aktiv && setFehler(fehlertext(e)));
+      .catch((e) => {
+        if (!aktiv) return;
+        setDaten(null);
+        setFehler(fehlertext(e));
+      });
     return () => {
       aktiv = false;
     };
@@ -180,6 +184,7 @@ function Angaben({ daten, setFehler }: { daten: Daten; setFehler: (f: string | n
     felder: Object.fromEntries(felder.map((f) => [f.id, feldWertAlsEingabe(f.feldart, daten.werte[f.id] ?? null)])),
   });
   const [e, setE] = useState<AngabenEingabe>(anfang);
+  const basis = useRef<AngabenEingabe>(e);
   const [feldFehler, setFeldFehler] = useState<AngabenFehler>({});
   const [meldung, setMeldung] = useState<string | null>(null);
   const [laeuft, setLaeuft] = useState(false);
@@ -188,8 +193,22 @@ function Angaben({ daten, setFehler }: { daten: Daten; setFehler: (f: string | n
     setE((alt) => ({ ...alt, ...x }));
   };
 
-  // Nach „Rückgängig“ zeigt das Formular wieder, was gespeichert ist
-  useEffect(() => setE(anfang()), [daten]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Nach „Rückgängig“ oder einer anderen Änderung zeigt das Formular, was gespeichert ist; nur
+  // was sich dabei geändert hat, ersetzt das Eingetippte, der Rest bleibt stehen (KAN-300).
+  useEffect(() => {
+    const neu = anfang();
+    const vorher = basis.current;
+    basis.current = neu;
+    setE((jetzt) => {
+      const felder: Record<number, string> = {};
+      for (const [id, w] of Object.entries(neu.felder)) {
+        const k = Number(id);
+        felder[k] = w !== vorher.felder[k] ? w : (jetzt.felder[k] ?? w);
+      }
+      const wahl = <K extends Exclude<keyof AngabenEingabe, "felder">>(k: K) => (neu[k] !== vorher[k] ? neu[k] : jetzt[k]);
+      return { name: wahl("name"), isin: wahl("isin"), zinssatz: wahl("zinssatz"), beginn: wahl("beginn"), faellig: wahl("faellig"), notiz: wahl("notiz"), felder };
+    });
+  }, [daten]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function speichern() {
     const r = angabenPruefen(e, p, daten.werte, art, felder, heuteIso());

@@ -6,9 +6,10 @@ import { type GeaenderteAngaben, buchungenUmrechnen, kaeufeAusVerlauf, staendeUm
 import { istWertpapier } from "../anlegen";
 import type { Buchung } from "../rechnen/einstand";
 import { type Aenderung, papierkorb } from "./aenderungen";
-import { gemerkt } from "./aktualisieren";
+import { gemerkt, laufLesen } from "./aktualisieren";
 import { schreib } from "./spalten";
-import { type BuchungZeile, buchungen, feldWerte, positionen, type Position, schemata, typen, wertstaende } from "./tabellen";
+import { Big } from "../rechnen/dezimal";
+import { buchungen, feldWerte, positionen, type Position, schemata, typen, wertstaende } from "./tabellen";
 
 const B = schemata.buchung;
 
@@ -87,6 +88,9 @@ export function anlageZuGenau(id: number) {
     nichtImLauf(p);
     const [staende, alt] = await Promise.all([wertstaende.alle({ wo: { position_id: id } }), buchungen.alle({ wo: { position_id: id } })]);
     const neu = kaeufeAusVerlauf(staende, alt);
+    if (!neu.some((b) => b.art === "kauf")) {
+      throw new Error(`Bei „${p.name}“ steht noch keine Stückzahl. Trag sie zuerst bei „Werte aktualisieren“ ein.`);
+    }
     const befehle: Befehl[] = [
       ...alt.map((b) => ({ sql: "DELETE FROM buchung WHERE id = ?", params: [b.id] })),
       ...neu.map((b) => buchungEinfuegen(id, b)),
@@ -118,6 +122,10 @@ export function anlageInTyp(id: number, typId: number, heute: { datum: string; s
     const w = wechselArt(von.eingabeart, nach.eingabeart);
     if (w.art !== "gleich" && w.art !== "betrag") nichtImLauf(p);
     if (w.art === "zu_wertpapier" && !heute) throw new Error("Bitte gib Stückzahl und Kurs von heute ein.");
+    // Der neue Wertstand würde die Anlage im offenen Lauf als erledigt zählen (KAN-300)
+    if (w.art === "zu_wertpapier" && (await laufLesen()) !== null) {
+      throw new Error("Schließ zuerst „Werte aktualisieren“ ab, dann kannst du die Art wechseln.");
+    }
 
     const befehle: Befehl[] = [];
     const rueckgaengig: Befehl[] = [];
@@ -131,15 +139,21 @@ export function anlageInTyp(id: number, typId: number, heute: { datum: string; s
     rueckgaengig.push(positionen.aendern(id, positionAlt));
 
     if (w.art === "wertpapier" || w.art === "zu_betrag") {
-      const staende = await wertstaende.alle({ wo: { position_id: id } });
-      staendeUmrechnen(staende, von.eingabeart, w).forEach((neu, i) => {
+      const [staende, alt] = await Promise.all([wertstaende.alle({ wo: { position_id: id } }), buchungen.alle({ wo: { position_id: id } })]);
+      const neueStaende = staendeUmrechnen(staende, von.eingabeart, w, p.erfassung === "genau" ? alt : undefined);
+      const neueBuchungen = buchungenUmrechnen(alt, w);
+      // Ein Nennwert hat höchstens 2 Nachkommastellen
+      const mengen = [...neueStaende, ...neueBuchungen].map((x) => x?.stueckzahl).filter((x): x is string => typeof x === "string");
+      if (w.art === "wertpapier" && w.faktor === "mal100" && mengen.some((m) => !Big(m).round(2).eq(Big(m)))) {
+        throw new Error("Die Stückzahlen lassen sich nicht genau als Nennwert schreiben. Wähl eine andere Art.");
+      }
+      neueStaende.forEach((neu, i) => {
         if (!neu) return;
         const s = staende[i];
         befehle.push(wertstaende.aendern(s.id, { stueckzahl: neu.stueckzahl, betrag: neu.betrag }));
         rueckgaengig.push(wertstaende.aendern(s.id, { stueckzahl: s.stueckzahl, betrag: s.betrag }));
       });
-      const alt: BuchungZeile[] = await buchungen.alle({ wo: { position_id: id } });
-      buchungenUmrechnen(alt, w).forEach((neu, i) => {
+      neueBuchungen.forEach((neu, i) => {
         if (!neu) return;
         const b = alt[i];
         befehle.push(buchungen.aendern(b.id, { art: neu.art, stueckzahl: neu.stueckzahl, betrag: neu.betrag }));
