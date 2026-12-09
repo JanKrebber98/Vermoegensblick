@@ -20,8 +20,8 @@
 //! - Festgeld: eines läuft noch Monate, eines wird in 20 Tagen fällig
 //! - Tagesgeld mit Zins
 //! - Monatliche Wertstände über 16 Monate mit einer Lücke von zwei Monaten (gekauft wird dort
-//!   trotzdem); die APO zuletzt vor drei Monaten gepflegt („Stand vom“); Festgeld wie in der App nur
-//!   mit dem Wertstand vom Anlegen
+//!   trotzdem); die APO zuletzt vor drei Monaten gepflegt („Stand vom“); Festgeld wie in der App mit
+//!   nur einem Wertstand (hier am Beginn)
 //! - Einstellungen wie nach einem Jahr Benutzung: zuletzt aktualisiert Ende des Vormonats,
 //!   Wiederherstellungscode bestätigt
 //! - Bank C mit mehr als 100.000 € (Hinweis Einlagensicherung)
