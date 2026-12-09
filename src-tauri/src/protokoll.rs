@@ -150,7 +150,13 @@ pub fn schreiben(daten_ordner: &Path, quelle: &str, meldung: &str, stapel: Optio
 /// Für einen Absturz: schreibt nur, wenn gerade niemand schreibt. Stürzt das Programm beim Schreiben
 /// selbst ab, würde Warten auf die Sperre das Programm hängen lassen.
 pub fn schreiben_im_absturz(daten_ordner: &Path, meldung: &str) {
-    if let Ok(_sperre) = SCHREIBEN.try_lock() {
+    // Eine durch einen früheren Absturz „vergiftete“ Sperre ist frei und darf benutzt werden
+    let sperre = match SCHREIBEN.try_lock() {
+        Ok(s) => Some(s),
+        Err(std::sync::TryLockError::Poisoned(p)) => Some(p.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    };
+    if sperre.is_some() {
         schreiben_ohne_sperre(daten_ordner, "absturz", meldung, None);
     }
 }

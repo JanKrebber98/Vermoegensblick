@@ -382,3 +382,55 @@ pub fn sperren(zustand: State<'_, AppZustand>) -> Result<(), String> {
     *sperre(&zustand.sitzung)? = None;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn zustand(ordner: &std::path::Path) -> AppZustand {
+        AppZustand {
+            daten_ordner: ordner.to_path_buf(),
+            sitzung: Mutex::new(None),
+            vorgang: Mutex::new(()),
+            warnung: Mutex::new(None),
+        }
+    }
+
+    #[test]
+    fn erwartete_fehler_kommen_nicht_ins_protokoll() {
+        let ordner = tempfile::tempdir().unwrap();
+        let z = zustand(ordner.path());
+        let r: Result<(), String> = z.krypto("anmelden", Err(crypto::KryptoFehler::FalschesPasswort));
+        assert_eq!(r.unwrap_err(), "Das Passwort ist falsch.");
+        let _ = z.krypto::<()>("anmelden mit code", Err(crypto::KryptoFehler::FalscherCode));
+        let _ = z.mitschreiben::<()>("befehl abfrage", Err(GESPERRT.into()));
+        let _ = z.mit_sitzung(|_| Ok(()));
+        assert_eq!(protokoll::lesen(ordner.path()), "");
+    }
+
+    #[test]
+    fn unerwartete_fehler_kommen_ins_protokoll_und_bleiben_unveraendert() {
+        let ordner = tempfile::tempdir().unwrap();
+        let z = zustand(ordner.path());
+        let r = z.krypto::<()>("anmelden", Err(crypto::KryptoFehler::Beschaedigt("Feld fehlt".into())));
+        assert_eq!(r.unwrap_err(), "Die Schlüsseldatei ist beschädigt: Feld fehlt");
+        let r = z.mitschreiben::<()>("befehl ausfuehren", Err("Datenbankfehler: UNIQUE constraint failed: konto.name".into()));
+        assert_eq!(r.unwrap_err(), "Datenbankfehler: UNIQUE constraint failed: konto.name");
+        let inhalt = protokoll::lesen(ordner.path());
+        assert_eq!(inhalt.lines().count(), 2, "{inhalt}");
+        assert!(inhalt.contains("| anmelden | Die Schlüsseldatei ist beschädigt: Feld fehlt"));
+        assert!(inhalt.contains("| befehl ausfuehren | Datenbankfehler: UNIQUE constraint failed: konto.name"));
+    }
+
+    #[test]
+    fn schluesselfehler_ohne_schluessel_in_der_meldung() {
+        // KAN-301: Keine Fehlermeldung beim Öffnen enthält den Schlüssel oder den SQL-Text dazu
+        let ordner = tempfile::tempdir().unwrap();
+        let pfad = ordner.path().join("kaputt.db");
+        std::fs::write(&pfad, b"keine Datenbank").unwrap();
+        let key: DbKey = [7u8; 32];
+        let fehler = db::oeffnen(&pfad, &key).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(!fehler.contains(&hex::encode(key)), "{fehler}");
+        assert!(!fehler.contains("PRAGMA"), "{fehler}");
+    }
+}
