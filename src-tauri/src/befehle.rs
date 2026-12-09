@@ -28,6 +28,23 @@ pub struct AppZustand {
     warnung: Mutex<Option<String>>,
 }
 
+/// Legt eine Datei neu an (nie überschreiben) und füllt sie. Scheitert das Füllen (z. B. Platte voll),
+/// wird die halbe Datei wieder entfernt: Sonst gälte das Programm als eingerichtet und ließe sich
+/// weder einrichten noch öffnen (KAN-302).
+fn neu_anlegen(pfad: &std::path::Path, fuellen: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>) -> Result<(), String> {
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(pfad)
+        .map_err(|e| format!("Schlüsseldatei nicht anlegbar: {e}"))?;
+    if let Err(e) = fuellen(&mut f) {
+        drop(f);
+        let _ = std::fs::remove_file(pfad);
+        return Err(format!("Schlüsseldatei nicht geschrieben: {e}"));
+    }
+    Ok(())
+}
+
 const GESPERRT: &str = "Die Datenbank ist gesperrt. Bitte zuerst anmelden.";
 
 fn sperre<T>(m: &Mutex<T>) -> Result<std::sync::MutexGuard<'_, T>, String> {
@@ -89,13 +106,10 @@ impl AppZustand {
     /// Erste Schlüsseldatei: nur anlegen, nie überschreiben.
     fn schluessel_neu_schreiben(&self, datei: &Schluesseldatei) -> Result<(), String> {
         let json = serde_json::to_string_pretty(datei).map_err(|e| e.to_string())?;
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(self.schluessel_pfad())
-            .map_err(|e| format!("Schlüsseldatei nicht anlegbar: {e}"))?;
-        f.write_all(json.as_bytes()).map_err(|e| e.to_string())?;
-        f.sync_all().map_err(|e| e.to_string())
+        neu_anlegen(&self.schluessel_pfad(), |f| {
+            f.write_all(json.as_bytes())?;
+            f.sync_all()
+        })
     }
 
     /// Ersetzt die Schlüsseldatei sicher: neue Datei vollständig auf die Platte schreiben,
@@ -420,6 +434,22 @@ mod tests {
         assert_eq!(inhalt.lines().count(), 2, "{inhalt}");
         assert!(inhalt.contains("| anmelden | Die Schlüsseldatei ist beschädigt: Feld fehlt"));
         assert!(inhalt.contains("| befehl ausfuehren | Datenbankfehler: UNIQUE constraint failed: konto.name"));
+    }
+
+    #[test]
+    fn halbe_schluesseldatei_wird_entfernt() {
+        let ordner = tempfile::tempdir().unwrap();
+        let pfad = ordner.path().join(SCHLUESSEL_DATEI);
+        let r = neu_anlegen(&pfad, |f| {
+            f.write_all(b"{\"halb")?;
+            Err(std::io::Error::other("Platte voll"))
+        });
+        assert_eq!(r.unwrap_err(), "Schlüsseldatei nicht geschrieben: Platte voll");
+        assert!(!pfad.exists(), "die halbe Datei muss weg sein");
+        // Gelingt das Schreiben, bleibt sie; eine vorhandene Datei wird nie überschrieben oder gelöscht
+        neu_anlegen(&pfad, |f| f.write_all(b"ganz")).unwrap();
+        assert!(neu_anlegen(&pfad, |_| Err(std::io::Error::other("x"))).is_err());
+        assert_eq!(std::fs::read(&pfad).unwrap(), b"ganz");
     }
 
     #[test]
