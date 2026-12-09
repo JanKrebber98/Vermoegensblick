@@ -5,7 +5,7 @@ import { Button, Group, Paper, Stack, Table, Text, Title } from "@mantine/core";
 import { db } from "../lib/db";
 import { useVerlauf } from "../lib/daten/aenderungen";
 import { kontoName } from "../lib/daten/konten";
-import { type Konto, konten, type Position, positionen } from "../lib/daten/tabellen";
+import { klassen, type Konto, konten, type Position, positionen, typen } from "../lib/daten/tabellen";
 import { Buchungen } from "./Buchungen";
 import { NeueAnlage } from "./NeueAnlage";
 
@@ -21,16 +21,23 @@ export function MeineAnlagen() {
     db.abfrage<{ n: number }>("SELECT COUNT(*) AS n FROM position WHERE im_papierkorb = 0")
       .then(([z]) => setAnzahl(z.n))
       .catch(() => setAnzahl(null));
-    Promise.all([positionen.alle({ wo: { erfassung: "genau" } }), konten.alle()])
-      .then(([anlagen, k]) => setGenau({ anlagen, konten: k }))
+    Promise.all([positionen.alle({ wo: { erfassung: "genau" } }), konten.alle(), typen.alle(), klassen.alle()])
+      .then(([anlagen, k, t, kl]) => {
+        // Nur Anlagen, die zu sehen sind: Konto, Typ und Klasse nicht im Papierkorb (KAN-298)
+        const sichtbar = anlagen.filter((p) => {
+          const typ = t.find((x) => x.id === p.typ_id);
+          return k.some((x) => x.id === p.konto_id) && typ !== undefined && kl.some((x) => x.id === typ.klasse_id);
+        });
+        setGenau({ anlagen: sichtbar, konten: k });
+      })
       .catch(() => setGenau({ anlagen: [], konten: [] }));
   }, [stand]);
 
   if (ansicht.art === "buchungen") return <Buchungen positionId={ansicht.positionId} zurueck={() => setAnsicht({ art: "liste" })} />;
 
   const neu = ansicht.art === "neu";
-  // Nur Anlagen, deren Konto zu sehen ist; ungenutzte Funktionen bleiben unsichtbar
-  const mitBuchungen = genau.anlagen.filter((p) => genau.konten.some((k) => k.id === p.konto_id));
+  // Ungenutzte Funktionen bleiben unsichtbar: der Bereich erscheint nur mit Anlagen im genauen Weg
+  const mitBuchungen = genau.anlagen;
   const konto = (id: number) => genau.konten.find((k) => k.id === id);
 
   return (

@@ -14,6 +14,7 @@ import { type Befehl, db } from "../db";
 import type { AnlageDaten, KartenArt, KartenEingabe, KartenErgebnis, Lauf } from "../aktualisieren";
 import { einstellungLesen, einstellungSchreiben } from "../einstellungen";
 import { aendern } from "./aenderungen";
+import { bestandsfehler, bestandsMeldung } from "../buchungen";
 import type { Buchung } from "../rechnen/einstand";
 import { schreib } from "./spalten";
 import {
@@ -146,6 +147,14 @@ const gedaechtnis = new Map<number, Gemerkt>();
 
 export const gemerkt = (positionId: number): Gemerkt | null => gedaechtnis.get(positionId) ?? null;
 
+/** Hat eine Karte dieses Laufs die Buchung geschrieben? Dann ändert nur der Assistent sie (KAN-298). */
+export function vomAssistenten(buchungId: number): boolean {
+  for (const g of gedaechtnis.values()) {
+    if (g.buchungen.some((b) => b.id === buchungId) || g.ziel?.id === buchungId) return true;
+  }
+  return false;
+}
+
 /** Beim Sperren: Korrekturen über das Sperren hinweg gibt es nicht (wie bei „Rückgängig“). */
 export const gedaechtnisLeeren = () => gedaechtnis.clear();
 
@@ -272,6 +281,14 @@ export async function karteSpeichern(a: AnlageDaten, art: KartenArt, eingabe: Ka
     ersetzt = g;
     const aktuell = await positionenTabelle.nachId(id);
     if (!aktuell) throw new Error(`Anlage ${id} nicht gefunden`);
+
+    // Genauer Weg: auch mit Käufen und Verkäufen aus der Liste darf nie mehr verkauft sein als vorhanden (KAN-298)
+    if (aktuell.erfassung === "genau") {
+      const eigene = new Set(alt.buchungen.map((b) => b.id));
+      const andere = (await buchungenTabelle.alle({ wo: { position_id: id } })).filter((b) => !eigene.has(b.id));
+      const f = bestandsfehler([...andere, ...r.buchungen]);
+      if (f) throw new Error(bestandsMeldung(a.typ.eingabeart, f));
+    }
 
     const befehle: Befehl[] = [];
     const rueckgaengigAlt: Befehl[] = [];
