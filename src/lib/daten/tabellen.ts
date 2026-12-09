@@ -110,6 +110,8 @@ export interface WertstandZeile extends Wertstand {
 export interface BuchungZeile extends Buchung {
   id: number;
   position_id: number;
+  /** Entfernte Buchungen zählen nicht mehr (KAN-30, Migration 0005) */
+  im_papierkorb: boolean;
 }
 
 export interface Ertrag {
@@ -218,6 +220,7 @@ export const schemata = {
     art: spalte.auswahl(...BUCHUNGSARTEN),
     stueckzahl: spalte.dezimal(STUECK, { leer: true, nichtNegativ: true }),
     betrag: spalte.cent({ nichtNegativ: true }),
+    im_papierkorb: spalte.jaNein(),
   }),
   ertrag: schema<Ertrag>({
     id: spalte.id(),
@@ -332,7 +335,7 @@ function mitPapierkorb<T extends { id: number; im_papierkorb: boolean }>(name: s
 function ohnePapierkorb<T extends { id: number }>(name: string, schema: Schema<T>, ordnung: string) {
   return {
     ...tabelle(name, schema, ordnung, false),
-    /** Endgültig entfernen, z. B. eine falsch erfasste Buchung. */
+    /** Endgültig entfernen, z. B. einen falsch erfassten Wertstand. */
     entfernen(id: number): Befehl {
       return { sql: `DELETE FROM ${name} WHERE id = ?`, params: [id] };
     },
@@ -348,7 +351,8 @@ export const feldDefinitionen = mitPapierkorb<FeldDefinition>("feld_definition",
 export const positionen = mitPapierkorb<Position>("position", schemata.position, "reihenfolge, id");
 /** Nach Datum, am selben Tag nach id: so erwartet es der Rechenkern. */
 export const wertstaende = ohnePapierkorb<WertstandZeile>("wertstand", schemata.wertstand, "datum, id");
-export const buchungen = ohnePapierkorb<BuchungZeile>("buchung", schemata.buchung, "datum, id");
+/** Buchungen im Papierkorb zählen nirgends mit; `alle()` lässt sie weg (KAN-30). */
+export const buchungen = mitPapierkorb<BuchungZeile>("buchung", schemata.buchung, "datum, id");
 export const ertraege = ohnePapierkorb<Ertrag>("ertrag", schemata.ertrag, "datum, id");
 
 // ---------------------------------------------------------------- feld_wert (Schlüssel: Position + Feld)

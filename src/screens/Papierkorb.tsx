@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
 import { Alert, Button, Paper, Table, Text, Title } from "@mantine/core";
 import { fehlertext } from "../lib/db";
-import { aendern, papierkorb, useVerlauf } from "../lib/daten/aenderungen";
-import { feldDefinitionen, klassen, konten, positionen, typen } from "../lib/daten/tabellen";
+import { buchungText } from "../lib/buchungen";
+import { type Aenderung, aendern, papierkorb, useVerlauf } from "../lib/daten/aenderungen";
+import { buchungZurueckholen } from "../lib/daten/buchungen";
+import { buchungen, feldDefinitionen, klassen, konten, positionen, typen } from "../lib/daten/tabellen";
 import { Erklaerung } from "../komponenten/Erklaerung";
 
-type Tab = typeof konten | typeof klassen | typeof typen | typeof feldDefinitionen | typeof positionen;
-
 interface Eintrag {
-  tab: Tab;
+  /** Zurückholen; eine Buchung prüft dabei, ob danach noch alle Verkäufe gedeckt sind (KAN-30) */
+  zurueck: Aenderung | (() => Promise<Aenderung>);
   id: number;
   art: string;
   name: string;
@@ -33,7 +34,10 @@ export function Papierkorb() {
       // Alle Typen (auch sichtbare): eine sichtbare Anlage ist unsichtbar, wenn die Klasse ihres Typs fehlt.
       typen.alle({ mitPapierkorb: true }),
       feldDefinitionen.alle(NUR_PAPIERKORB),
-    ]).then(([anlagen, k, kl, alleTypen, felder]) => {
+      buchungen.alle(NUR_PAPIERKORB),
+      // Alle Anlagen (auch sichtbare): eine Buchung nennt ihre Anlage
+      positionen.alle({ mitPapierkorb: true }),
+    ]).then(([anlagen, k, kl, alleTypen, felder, b, allePositionen]) => {
       // Ein Eintrag ist erst wieder zu sehen, wenn auch alles darüber zurückgeholt ist (KAN-292, KAN-25).
       const typWeg = (id: number) => alleTypen.find((t) => t.id === id && t.im_papierkorb);
       const klasseZuTyp = (id: number) => kl.find((x) => x.id === alleTypen.find((t) => t.id === id)?.klasse_id);
@@ -47,7 +51,7 @@ export function Papierkorb() {
           const t = typWeg(p.typ_id);
           const klasseWeg = klasseZuTyp(p.typ_id);
           return {
-            tab: positionen,
+            zurueck: papierkorb(positionen, p.id, false, `Anlage „${p.name}“ zurückgeholt`),
             id: p.id,
             art: "Anlage",
             name: p.name,
@@ -57,23 +61,34 @@ export function Papierkorb() {
             ),
           };
         }),
-        ...k.map((x) => ({ tab: konten, id: x.id, art: "Konto", name: `${x.bank} – ${x.name}` })),
-        ...kl.map((x) => ({ tab: klassen, id: x.id, art: "Klasse", name: x.name })),
+        ...k.map((x) => ({ zurueck: papierkorb(konten, x.id, false, `Konto „${x.bank} – ${x.name}“ zurückgeholt`), id: x.id, art: "Konto", name: `${x.bank} – ${x.name}` })),
+        ...kl.map((x) => ({ zurueck: papierkorb(klassen, x.id, false, `Klasse „${x.name}“ zurückgeholt`), id: x.id, art: "Klasse", name: x.name })),
         ...alleTypen
           .filter((t) => t.im_papierkorb)
           .map((t) => {
             const klasseWeg = klasseZuTyp(t.id);
-            return { tab: typen, id: t.id, art: "Typ", name: t.name, hinweis: hinweis([klasseWeg && `die Klasse „${klasseWeg.name}“`], "der Typ") };
+            return { zurueck: papierkorb(typen, t.id, false, `Typ „${t.name}“ zurückgeholt`), id: t.id, art: "Typ", name: t.name, hinweis: hinweis([klasseWeg && `die Klasse „${klasseWeg.name}“`], "der Typ") };
           }),
         ...felder.map((f) => {
           const t = typWeg(f.typ_id);
           const klasseWeg = klasseZuTyp(f.typ_id);
           return {
-            tab: feldDefinitionen,
+            zurueck: papierkorb(feldDefinitionen, f.id, false, `Feld „${f.name}“ zurückgeholt`),
             id: f.id,
             art: "Feld",
             name: f.name,
             hinweis: hinweis([t && `den Typ „${t.name}“`, klasseWeg && `die Klasse „${klasseWeg.name}“`], "das Feld"),
+          };
+        }),
+        ...b.map((x) => {
+          const p = allePositionen.find((y) => y.id === x.position_id);
+          const typ = alleTypen.find((y) => y.id === p?.typ_id);
+          return {
+            zurueck: buchungZurueckholen(x.id),
+            id: x.id,
+            art: "Kauf/Verkauf",
+            name: `${typ ? buchungText(typ.eingabeart, x) : x.datum} bei „${p?.name ?? "?"}“`,
+            hinweis: hinweis([p?.im_papierkorb && `die Anlage „${p.name}“`], "der Eintrag"),
           };
         }),
       ];
@@ -91,7 +106,7 @@ export function Papierkorb() {
   async function zurueckholen(e: Eintrag) {
     setFehler(null);
     try {
-      await aendern(papierkorb(e.tab, e.id, false, `${e.art} „${e.name}“ zurückgeholt`));
+      await aendern(e.zurueck);
     } catch (err) {
       setFehler(fehlertext(err));
     }

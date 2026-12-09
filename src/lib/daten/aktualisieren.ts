@@ -14,6 +14,7 @@ import { type Befehl, db } from "../db";
 import type { AnlageDaten, KartenArt, KartenEingabe, KartenErgebnis, Lauf } from "../aktualisieren";
 import { einstellungLesen, einstellungSchreiben } from "../einstellungen";
 import { aendern } from "./aenderungen";
+import type { Buchung } from "../rechnen/einstand";
 import { schreib } from "./spalten";
 import {
   type BuchungZeile,
@@ -210,7 +211,7 @@ function wertstandEinfuegen(positionId: number, s: Omit<WertstandZeile, "id" | "
   return { sql: `INSERT INTO wertstand (${spalten.join(", ")}) VALUES (${spalten.map(() => "?").join(", ")})`, params };
 }
 
-function buchungEinfuegen(positionId: number, b: Omit<BuchungZeile, "id" | "position_id">, id?: number): Befehl {
+function buchungEinfuegen(positionId: number, b: Buchung, id?: number): Befehl {
   const spalten = ["position_id", "datum", "art", "stueckzahl", "betrag"];
   const params = [
     positionId,
@@ -327,8 +328,12 @@ export async function karteSpeichern(a: AnlageDaten, art: KartenArt, eingabe: Ka
     art,
     eingabe,
     wertstand: { ...r.wertstand, id: ergebnisse[index.wertstand].letzte_id, position_id: id },
-    buchungen: r.buchungen.map((b, i) => ({ ...b, id: ergebnisse[index.buchungen[i]].letzte_id, position_id: id })),
-    ziel: r.ziel && index.ziel !== null ? { ...r.ziel.buchung, id: ergebnisse[index.ziel].letzte_id, position_id: r.ziel.position_id } : null,
+    // So, wie die Zeilen beim nächsten Laden aussehen (neue Buchungen liegen nie im Papierkorb)
+    buchungen: r.buchungen.map((b, i) => ({ ...b, id: ergebnisse[index.buchungen[i]].letzte_id, position_id: id, im_papierkorb: false })),
+    ziel:
+      r.ziel && index.ziel !== null
+        ? { ...r.ziel.buchung, id: ergebnisse[index.ziel].letzte_id, position_id: r.ziel.position_id, im_papierkorb: false }
+        : null,
     positionVorher,
     vorher: ersetzt,
   });

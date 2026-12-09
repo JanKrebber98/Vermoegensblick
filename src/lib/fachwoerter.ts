@@ -7,6 +7,8 @@ export const FACHWOERTER = {
   veraenderung:
     "Die Veränderung zeigt, um wie viel der Wert seit dem gewählten Zeitpunkt gestiegen oder gefallen ist; Käufe und Verkäufe sind dabei herausgerechnet.",
   anteil: "Der Anteil sagt, wie viel Prozent deines Vermögens auf diese Anlage oder Gruppe entfällt.",
+  realisiert:
+    "Realisierter Gewinn ist das, was du beim Verkauf mehr bekommen hast, als die verkauften Anteile gekostet haben; ist er negativ, war es ein Verlust.",
   rendite: "Die Rendite sagt in Prozent, wie viel deine Anlage gebracht hat, gemessen an dem, was du dafür bezahlt hast.",
   gesamtrendite:
     "Die Gesamtrendite zählt alles zusammen: Wertänderung, Gewinne aus Verkäufen und erhaltene Zinsen oder Dividenden, geteilt durch deinen Einstand.",

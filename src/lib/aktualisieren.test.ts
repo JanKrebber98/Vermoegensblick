@@ -28,7 +28,7 @@ function anlage(
   eingabeart: Eingabeart,
   p: Partial<Position> = {},
   staende: Partial<WertstandZeile>[] = [],
-  buchungen: Partial<BuchungZeile>[] = [],
+  buchungen: Partial<Omit<BuchungZeile, "im_papierkorb">>[] = [],
 ): AnlageDaten {
   const id = p.id ?? naechsteId++;
   return {
@@ -53,7 +53,7 @@ function anlage(
     konto: { id: p.konto_id ?? 1, bank: "Bank", name: "Depot", reihenfolge: 0 },
     klasse: { zaehlt_als: "vermoegen" },
     staende: staende.map((s, i) => ({ id: i + 1, position_id: id, datum: "2026-11-03", stueckzahl: null, kurs: null, betrag: null, umrechnungskurs: null, ...s })),
-    buchungen: buchungen.map((b, i) => ({ id: i + 1, position_id: id, datum: "2026-01-01", art: "einzahlung", stueckzahl: null, betrag: 0, ...b })),
+    buchungen: buchungen.map((b, i) => ({ id: i + 1, position_id: id, datum: "2026-01-01", art: "einzahlung", stueckzahl: null, betrag: 0, im_papierkorb: false, ...b })),
   };
 }
 

@@ -35,7 +35,7 @@ const anlage: AnlageDaten = {
   konto: { id: 1, bank: "Bank", name: "Konto", reihenfolge: 0 },
   klasse: null,
   staende: [{ id: 10, position_id: 5, datum: "2025-12-01", stueckzahl: null, kurs: null, betrag: 1000000, umrechnungskurs: null }],
-  buchungen: [{ id: 20, position_id: 5, datum: "2025-12-01", art: "einzahlung", stueckzahl: null, betrag: 1000000 }],
+  buchungen: [{ id: 20, position_id: 5, datum: "2025-12-01", art: "einzahlung", stueckzahl: null, betrag: 1000000, im_papierkorb: false }],
 };
 
 const ausgezahlt: KartenErgebnis = {
@@ -54,8 +54,9 @@ function datenbank(zeilen: { wertstand?: unknown[]; buchung?: Record<number, unk
     if (sql.includes("FROM position WHERE id = ?")) return [positionZeile];
     if (sql.includes("FROM wertstand WHERE id = ?")) return zeilen.wertstand ?? [];
     if (sql.includes("FROM buchung WHERE id = ?")) {
-      const z = zeilen.buchung?.[params[0] as number];
-      return z ? [z] : [];
+      // Wie aus SQLite: Ja/Nein als 0/1
+      const z = zeilen.buchung?.[params[0] as number] as Record<string, unknown> | undefined;
+      return z ? [{ ...z, im_papierkorb: z.im_papierkorb ? 1 : 0 }] : [];
     }
     if (sql.includes("MAX(id)")) return [{ max: 41 }];
     if (sql.includes("FROM einstellung")) return [{ wert: JSON.stringify({ begonnen: HEUTE, wertstand_ab: 41 }) }];
@@ -191,7 +192,7 @@ describe("Karte speichern (KAN-44, KAN-46)", () => {
     const geladen = (w: { id: number; betrag: number }, b: { id: number; betrag: number }): AnlageDaten => ({
       ...tagesgeld,
       staende: [...tagesgeld.staende, { id: w.id, position_id: 7, datum: HEUTE, stueckzahl: null, kurs: null, betrag: w.betrag, umrechnungskurs: null }],
-      buchungen: [{ id: b.id, position_id: 7, datum: HEUTE, art: "einzahlung", stueckzahl: null, betrag: b.betrag }],
+      buchungen: [{ id: b.id, position_id: 7, datum: HEUTE, art: "einzahlung", stueckzahl: null, betrag: b.betrag, im_papierkorb: false }],
     });
 
     // 1. Speichern: eingezahlt 500 €

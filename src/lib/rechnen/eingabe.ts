@@ -105,7 +105,7 @@ function tageImMonat(jahr: number, monat: number): number {
   return new Date(Date.UTC(jahr, monat, 0)).getUTCDate();
 }
 
-function heuteIso(): string {
+export function heuteIso(): string {
   const d = new Date();
   const zwei = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${zwei(d.getMonth() + 1)}-${zwei(d.getDate())}`;
