@@ -96,6 +96,7 @@ function veraenderungGenau(p: PositionDaten, anfang: string, ende: string): Dezi
   // Ohne Wertstand am Anfang (Position neu): Anfangswert 0, alle Buchungen bis zum Ende zählen
   if (!start.erfasst && start.grund === "angabe_fehlt") return null;
   const anfangswert = start.erfasst ? start.euro : Big(0);
+  // "" liegt vor jedem ISO-Datum: dann zählen alle Buchungen
   const fensterAnfang = start.erfasst ? anfang : "";
   return end.euro.minus(anfangswert).minus(nettoZufluss(p.buchungen, fensterAnfang, ende));
 }
