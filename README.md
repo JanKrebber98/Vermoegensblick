@@ -40,6 +40,45 @@ mit `npx vitest`: Unter Windows lädt sich Vitest sonst je nach Schreibweise des
 Mit der Umgebungsvariable `VERMOEGENSBLICK_DATEN` lässt sich ein anderer Daten-Ordner
 wählen, z. B. für eine Beispiel-Datenbank.
 
+### Beispiel-Datenbank (KAN-31)
+
+Erfundene Konten, Anlagen und Werte zum Entwickeln, Vorführen und für den Prüfstein. Sie liegt
+getrennt von echten Daten im Ordner `beispiel-daten` (nicht im Repo).
+
+```powershell
+cd src-tauri
+cargo run --example beispiel -- ..eispiel-daten                         # Stichtag heute
+cargo run --example beispiel -- ..eispiel-daten --stichtag 2026-12-09   # fester Stichtag
+cd ..
+$env:VERMOEGENSBLICK_DATEN = "$PWDeispiel-daten"; npm run tauri dev
+```
+
+- **Passwort:** `beispiel123`. Der Wiederherstellungscode steht nach dem Erzeugen in der Ausgabe.
+- **Reproduzierbar:** Gleicher Stichtag ergibt dieselben Werte. Ohne `--stichtag` gilt heute, damit
+  „bald fällig“ und „Stand vom“ zur Vorführung passen.
+- **Sicher:** Das Skript ersetzt einen Ordner nur, wenn er leer ist oder schon eine Beispiel-Datenbank
+  enthält (Datei `BEISPIEL.txt`). Echte Daten werden nie überschrieben.
+- **Für die fertige Exe** (Prüfstein): den Ordner `beispiel-daten` neben die Exe legen und die Exe mit
+  gesetzter Umgebungsvariable starten, z. B. per Verknüpfung auf eine `.cmd`-Datei mit
+  `set VERMOEGENSBLICK_DATEN=%~dp0beispiel-daten` und `start "" "%~dp0Vermögensblick.exe"`.
+
+Inhalt (Stichtag = Tag des Erzeugens; „Monat 0“ = Ende des Vormonats):
+
+| Konto | Anlage | Art | Besonderheit |
+| --- | --- | --- | --- |
+| Nordbank – Depot A | Welt-Aktien ETF | ETF, einfach | Nachkauf vor 10 Monaten |
+| | Schwellenländer ETF | ETF, einfach | Sparplan 100 € monatlich, Ausschüttung |
+| | Beispiel AG | Aktie, **genau** | 2 Käufe, 1 Verkauf mit Gewinn, Dividende |
+| Südbank – Depot B | Mischfonds Ausgewogen | Fonds, einfach | Ausschüttung |
+| | APO Vermögensfonds | APO, einfach | zuletzt vor 3 Monaten gepflegt („Stand vom“) |
+| | Muster Energy Inc. | Aktie, einfach | in US-Dollar |
+| Bank C – Fest- und Tagesgeld | Festgeld 2 Jahre | Festgeld | 60.000 €, läuft noch etwa 4 Monate |
+| | Festgeld 1 Jahr | Festgeld | 30.000 €, **in 20 Tagen fällig** |
+| | Tagesgeld | Tagesgeld | 2,5 % Zins, zusammen mit dem Festgeld über 100.000 € bei einer Bank |
+
+Wertstände gibt es monatlich über 16 Monate, mit einer Lücke von zwei Monaten (vor 5 und 6 Monaten).
+Der Test `src-tauri/tests/beispiel.rs` prüft diese Punkte.
+
 ## Einrichtung auf dem Zielrechner
 
 1. Ordner `Dokumente\Vermögensblick` anlegen, `Vermögensblick.exe` hineinlegen.

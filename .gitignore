@@ -34,3 +34,6 @@ schluessel.json
 
 # Lokale Werkzeug- und Arbeitsdateien
 .omc/
+
+# Beispiel-Datenbank (KAN-31), wird mit cargo run --example beispiel erzeugt
+beispiel-daten/
