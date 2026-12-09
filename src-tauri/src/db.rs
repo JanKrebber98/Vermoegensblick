@@ -68,7 +68,9 @@ pub fn anlegen(pfad: &Path, key: &DbKey) -> Result<Connection, DbFehler> {
 }
 
 fn verbinden(conn: Connection, key: &DbKey) -> Result<Connection, DbFehler> {
-    conn.execute_batch(&key_pragma(key))?;
+    // Feste Meldung: rusqlite hängt sonst den SQL-Text (mit dem Schlüssel) an die Meldung (KAN-301)
+    conn.execute_batch(&key_pragma(key))
+        .map_err(|_| DbFehler::Sonstiges("Der Schlüssel ließ sich nicht setzen.".into()))?;
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
     // Erst ein Lesezugriff zeigt, ob der Schlüssel passt.
     if let Err(e) = conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0)) {

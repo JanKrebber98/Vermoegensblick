@@ -12,8 +12,11 @@ beforeEach(() => {
 
 describe("Fehlerprotokoll der Oberfläche (KAN-279)", () => {
   it("Meldung und Stapel aus allem, was geworfen wird", () => {
-    const e = new TypeError("x ist undefined");
-    expect(fehlerTeile(e)).toEqual({ meldung: "TypeError: x ist undefined", stapel: e.stack });
+    const e = new TypeError(["x ist undefined", "at 12 € zweite Zeile"].join("\n"));
+    const t = fehlerTeile(e);
+    expect(t.meldung).toBe(["TypeError: x ist undefined", "at 12 € zweite Zeile"].join("\n"));
+    // Die Meldung steht nicht noch einmal im Stapel (sonst bliebe „at 12 €“ als Stapelzeile stehen)
+    expect(t.stapel).not.toContain("12 €");
     expect(fehlerTeile("kaputt")).toEqual({ meldung: "kaputt", stapel: null });
     expect(fehlerTeile({ code: 1 })).toEqual({ meldung: '{"code":1}', stapel: null });
     expect(fehlerTeile(undefined)).toEqual({ meldung: "undefined", stapel: null });
@@ -27,8 +30,9 @@ describe("Fehlerprotokoll der Oberfläche (KAN-279)", () => {
   it("dieselbe Meldung in einer Schleife nur ein paar Mal", () => {
     for (let i = 0; i < 50; i++) fehlerMelden("fenster", "Schleife B");
     expect(invoke).toHaveBeenCalledTimes(4);
-    fehlerMelden("fenster", "anderes C");
-    expect(invoke).toHaveBeenCalledTimes(5);
+    // Auch abwechselnd: je Meldung nur ein paar Mal
+    for (let i = 0; i < 50; i++) fehlerMelden("fenster", i % 2 ? "X" : "Y");
+    expect(invoke).toHaveBeenCalledTimes(12);
   });
 
   it("scheitert nie, auch wenn Rust nicht antwortet", async () => {

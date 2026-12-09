@@ -12,14 +12,18 @@ pub fn run() {
     let ordner = zustand.daten_ordner.clone();
     let vorher = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let ort = info.location().map(|o| format!(" ({}:{})", o.file(), o.line())).unwrap_or_default();
+        // Nur der Dateiname, ohne Pfade des Rechners, auf dem gebaut wurde
+        let ort = info
+            .location()
+            .map(|o| format!(" ({})", o.file().rsplit(['/', '\\']).next().unwrap_or("")))
+            .unwrap_or_default();
         let text = info
             .payload()
             .downcast_ref::<&str>()
             .map(|s| s.to_string())
             .or_else(|| info.payload().downcast_ref::<String>().cloned())
             .unwrap_or_else(|| "unbekannt".into());
-        protokoll::schreiben(&ordner, "absturz", &format!("{text}{ort}"), None);
+        protokoll::schreiben_im_absturz(&ordner, &format!("{text}{ort}"));
         vorher(info);
     }));
     tauri::Builder::default()

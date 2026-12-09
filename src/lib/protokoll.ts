@@ -9,7 +9,10 @@ export type Quelle = "oberflaeche" | "fenster" | "promise";
 /** Meldung und Aufrufstapel aus irgendetwas, das geworfen wurde. */
 export function fehlerTeile(fehler: unknown): { meldung: string; stapel: string | null } {
   if (fehler instanceof Error) {
-    return { meldung: `${fehler.name}: ${fehler.message}`, stapel: fehler.stack ?? null };
+    const meldung = `${fehler.name}: ${fehler.message}`;
+    // Der Stapel beginnt mit der Meldung (auch mehrzeilig); die steht schon oben und bleibt draußen
+    const stapel = fehler.stack?.startsWith(meldung) ? fehler.stack.slice(meldung.length) : (fehler.stack ?? null);
+    return { meldung, stapel };
   }
   if (typeof fehler === "string") return { meldung: fehler, stapel: null };
   try {
@@ -19,18 +22,20 @@ export function fehlerTeile(fehler: unknown): { meldung: string; stapel: string 
   }
 }
 
-// Dieselbe Meldung nicht in einer Schleife hundertfach schreiben
-let letzte = "";
-let wiederholt = 0;
+// Dieselbe Meldung nicht in einer Schleife hundertfach schreiben: je Meldung höchstens 4-mal, insgesamt
+// höchstens 200 Meldungen je Sitzung (auch wenn sich mehrere Fehler abwechseln).
+const JE_MELDUNG = 4;
+const INSGESAMT = 200;
+const gezaehlt = new Map<string, number>();
+let insgesamt = 0;
 
 /** Schreibt einen Fehler ins Protokoll; scheitert nie. `zusatz` hängt z. B. den React-Komponentenstapel an. */
 export function fehlerMelden(quelle: Quelle, fehler: unknown, zusatz?: string | null): void {
   const { meldung, stapel } = fehlerTeile(fehler);
-  if (meldung === letzte && ++wiederholt > 3) return;
-  if (meldung !== letzte) {
-    letzte = meldung;
-    wiederholt = 0;
-  }
+  const n = gezaehlt.get(meldung) ?? 0;
+  if (n >= JE_MELDUNG || insgesamt >= INSGESAMT) return;
+  gezaehlt.set(meldung, n + 1);
+  insgesamt++;
   const ganzerStapel = [stapel, zusatz].filter(Boolean).join("\n") || null;
   invoke("fehler_melden", { quelle, meldung, stapel: ganzerStapel }).catch(() => {});
 }

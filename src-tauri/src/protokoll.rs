@@ -12,6 +12,7 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 pub const PROTOKOLL_DATEI: &str = "fehlerprotokoll.txt";
 pub const MAX_BYTES: u64 = 1_000_000;
@@ -23,49 +24,56 @@ pub fn pfad(daten_ordner: &Path) -> PathBuf {
     daten_ordner.join(PROTOKOLL_DATEI)
 }
 
-/// Entfernt, was Finanzdaten sein könnten: Ziffern und Text in Anführungszeichen.
+/// Zeichen, die einen Namen schließen können, je öffnendem Zeichen (deutsche, englische,
+/// französische und einfache Anführungszeichen).
+fn schliesser(c: char) -> Option<&'static [char]> {
+    Some(match c {
+        '„' => &['“', '”'],
+        '“' => &['”', '“'],
+        '”' => &['”'],
+        '"' => &['"'],
+        '«' => &['»'],
+        '»' => &['«'],
+        '‚' => &['‘', '’'],
+        '‘' => &['’', '‘'],
+        '›' => &['‹'],
+        '‹' => &['›'],
+        '\'' => &['\''],
+        _ => return None,
+    })
+}
+
+/// Entfernt, was Finanzdaten sein könnten: Zahlen und Text in Anführungszeichen. Ein Name kann selbst
+/// Anführungszeichen enthalten (`„Fonds „Alpha“ Plus“`, JSON mit `\"`); deshalb reicht ein Name bis
+/// zum letzten passenden schließenden Zeichen der Zeile (lieber zu viel entfernt als zu wenig).
 pub fn bereinigen(text: &str) -> String {
+    let z: Vec<char> = text.chars().collect();
     let mut aus = String::with_capacity(text.len());
-    let mut zeichen = text.chars().peekable();
-    while let Some(c) = zeichen.next() {
-        let schluss = match c {
-            '„' => Some('“'),
-            '“' => Some('”'),
-            '"' => Some('"'),
-            '«' => Some('»'),
-            '»' => Some('«'),
-            _ => None,
-        };
-        if let Some(ende) = schluss {
-            // Bis zum schließenden Zeichen überspringen (am Zeilenende spätestens)
-            let mut gefunden = false;
-            while let Some(&n) = zeichen.peek() {
-                if n == '\n' {
-                    break;
+    let mut i = 0;
+    while i < z.len() {
+        let c = z[i];
+        // ASCII-Apostroph nur als Anführungszeichen, wenn davor kein Buchstabe steht (sonst „geht's“)
+        let oeffnet = schliesser(c).filter(|_| c != '\'' || i == 0 || !z[i - 1].is_alphanumeric());
+        if let Some(ende) = oeffnet {
+            let zeilenende = z[i + 1..].iter().position(|&n| n == '\n').map_or(z.len(), |p| i + 1 + p);
+            match z[i + 1..zeilenende].iter().rposition(|n| ende.contains(n)) {
+                Some(p) => {
+                    aus.push_str("„…“");
+                    i = i + 1 + p + 1;
                 }
-                zeichen.next();
-                if n == ende || (c == '„' && n == '”') {
-                    gefunden = true;
-                    break;
+                None => {
+                    aus.push_str("„…");
+                    i = zeilenende;
                 }
             }
-            aus.push_str(if gefunden { "„…“" } else { "„…" });
             continue;
         }
-        if c.is_ascii_digit() {
-            // Eine Zahl (auch 1.234,56) wird ein einziges #
-            while let Some(&n) = zeichen.peek() {
-                if n.is_ascii_digit() {
-                    zeichen.next();
-                } else if n == '.' || n == ',' {
-                    // Trennzeichen nur, wenn danach wieder eine Ziffer kommt
-                    let mut vorschau = zeichen.clone();
-                    vorschau.next();
-                    if matches!(vorschau.peek(), Some(d) if d.is_ascii_digit()) {
-                        zeichen.next();
-                    } else {
-                        break;
-                    }
+        if c.is_numeric() {
+            // Eine Zahl (auch 1.234,56 oder ein Datum) wird ein einziges #
+            i += 1;
+            while i < z.len() {
+                if z[i].is_numeric() || ((z[i] == '.' || z[i] == ',') && z.get(i + 1).is_some_and(|d| d.is_numeric())) {
+                    i += 1;
                 } else {
                     break;
                 }
@@ -74,6 +82,7 @@ pub fn bereinigen(text: &str) -> String {
             continue;
         }
         aus.push(c);
+        i += 1;
     }
     aus
 }
@@ -88,7 +97,7 @@ pub fn stapel_bereinigen(stapel: &str) -> Vec<String> {
         .map(|z| {
             // Text in Anführungszeichen trotzdem entfernen, Zeilennummern bleiben
             let mut kurz: String = z.chars().take(300).collect();
-            if kurz.contains(['„', '"', '“', '«']) {
+            if kurz.chars().any(|c| schliesser(c).is_some()) {
                 kurz = bereinigen(&kurz);
             }
             kurz
@@ -120,15 +129,48 @@ pub fn eintrag(zeit: &str, quelle: &str, meldung: &str, stapel: Option<&str>) ->
     text
 }
 
+/// Pfade enthalten oft den Windows-Benutzernamen, also den echten Namen: durch Platzhalter ersetzen.
+pub fn pfade_ersetzen(text: &str, daten_ordner: &Path, benutzer_ordner: Option<&str>) -> String {
+    let mut t = text.replace(&daten_ordner.display().to_string(), "<Daten>");
+    if let Some(b) = benutzer_ordner.filter(|b| !b.is_empty()) {
+        t = t.replace(b, "<Benutzer>");
+    }
+    t
+}
+
+/// Hält mehrere Threads auseinander, die gleichzeitig schreiben oder kürzen.
+static SCHREIBEN: Mutex<()> = Mutex::new(());
+
 /// Hängt einen Eintrag an und hält die Datei klein. Scheitert still (Ausgabe nur auf stderr).
 pub fn schreiben(daten_ordner: &Path, quelle: &str, meldung: &str, stapel: Option<&str>) {
+    let _sperre = SCHREIBEN.lock().unwrap_or_else(|e| e.into_inner());
+    schreiben_ohne_sperre(daten_ordner, quelle, meldung, stapel);
+}
+
+/// Für einen Absturz: schreibt nur, wenn gerade niemand schreibt. Stürzt das Programm beim Schreiben
+/// selbst ab, würde Warten auf die Sperre das Programm hängen lassen.
+pub fn schreiben_im_absturz(daten_ordner: &Path, meldung: &str) {
+    // Eine durch einen früheren Absturz „vergiftete“ Sperre ist frei und darf benutzt werden
+    let sperre = match SCHREIBEN.try_lock() {
+        Ok(s) => Some(s),
+        Err(std::sync::TryLockError::Poisoned(p)) => Some(p.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    };
+    if sperre.is_some() {
+        schreiben_ohne_sperre(daten_ordner, "absturz", meldung, None);
+    }
+}
+
+fn schreiben_ohne_sperre(daten_ordner: &Path, quelle: &str, meldung: &str, stapel: Option<&str>) {
     let zeit = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
-    if let Err(e) = anhaengen(daten_ordner, &eintrag(&zeit, quelle, meldung, stapel), MAX_BYTES) {
+    let benutzer = std::env::var("USERPROFILE").ok();
+    let meldung = pfade_ersetzen(meldung, daten_ordner, benutzer.as_deref());
+    if let Err(e) = anhaengen(daten_ordner, &eintrag(&zeit, quelle, &meldung, stapel), MAX_BYTES) {
         eprintln!("Fehlerprotokoll nicht geschrieben: {e}");
     }
 }
 
-pub fn anhaengen(daten_ordner: &Path, text: &str, max_bytes: u64) -> std::io::Result<()> {
+fn anhaengen(daten_ordner: &Path, text: &str, max_bytes: u64) -> std::io::Result<()> {
     std::fs::create_dir_all(daten_ordner)?;
     let datei = pfad(daten_ordner);
     {
@@ -177,6 +219,54 @@ mod tests {
         assert_eq!(bereinigen("Version 5."), "Version #.");
         // Nicht geschlossenes Anführungszeichen: Rest der Zeile weg
         assert_eq!(bereinigen("Name „Geheim\nweiter"), "Name „…\nweiter");
+    }
+
+    #[test]
+    fn namen_mit_eigenen_anfuehrungszeichen_bleiben_ganz_weg() {
+        // KAN-301: JSON mit maskiertem Anführungszeichen, Name mit typografischen Anführungszeichen
+        assert_eq!(bereinigen(r#"bekam "Sparkasse \"Giro\" Plus" als Zahl"#), "bekam „…“ als Zahl");
+        assert_eq!(bereinigen("„Fonds „Alpha“ Plus“ verschoben"), "„…“ verschoben");
+        assert_eq!(bereinigen("Cannot read properties of undefined (reading 'Sparkasse')"), "Cannot read properties of undefined (reading „…“)");
+        assert_eq!(bereinigen("‚Depot‘ und ›Giro‹"), "„…“ und „…“");
+        // Apostroph mitten im Wort ist kein Anführungszeichen
+        assert_eq!(bereinigen("Can't do it"), "Can't do it");
+        // Auch andere Ziffern als 0–9
+        assert_eq!(bereinigen("Betrag １２３"), "Betrag #");
+        let iban = bereinigen("IBAN DE89370400440532013000");
+        assert!(!iban.chars().any(char::is_numeric), "{iban}");
+    }
+
+    #[test]
+    fn pfade_ohne_benutzernamen() {
+        let daten = Path::new(r"C:\Users\Hans Müller\Documents\Vermögensblick\Daten");
+        let t = pfade_ersetzen(
+            r"Die Datei fehlt: C:\Users\Hans Müller\Documents\Vermögensblick\Daten\vermoegen.db; C:\Users\Hans Müller\x",
+            daten,
+            Some(r"C:\Users\Hans Müller"),
+        );
+        assert_eq!(t, r"Die Datei fehlt: <Daten>\vermoegen.db; <Benutzer>\x");
+    }
+
+    #[test]
+    fn gleichzeitiges_schreiben_verliert_nichts() {
+        let ordner = tempfile::tempdir().unwrap();
+        let pfad = ordner.path().to_path_buf();
+        let faeden: Vec<_> = (0..8)
+            .map(|f| {
+                let p = pfad.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..25 {
+                        schreiben(&p, &format!("faden {}", ["a", "b", "c", "d", "e", "f", "g", "h"][f]), "Meldung", None);
+                    }
+                })
+            })
+            .collect();
+        for f in faeden {
+            f.join().unwrap();
+        }
+        let inhalt = lesen(&pfad);
+        assert_eq!(inhalt.lines().count(), 200);
+        assert!(inhalt.lines().all(|z| z.ends_with("| Meldung")));
     }
 
     #[test]
