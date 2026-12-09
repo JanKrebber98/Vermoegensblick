@@ -47,10 +47,10 @@ getrennt von echten Daten im Ordner `beispiel-daten` (nicht im Repo).
 
 ```powershell
 cd src-tauri
-cargo run --example beispiel -- ..eispiel-daten                         # Stichtag heute
-cargo run --example beispiel -- ..eispiel-daten --stichtag 2026-12-09   # fester Stichtag
+cargo run --example beispiel                          # Stichtag heute, Ordner beispiel-daten neben dem Projekt
+cargo run --example beispiel -- --stichtag 2026-12-09  # fester Stichtag
 cd ..
-$env:VERMOEGENSBLICK_DATEN = "$PWDeispiel-daten"; npm run tauri dev
+$env:VERMOEGENSBLICK_DATEN = "$PWD/beispiel-daten"; npm run tauri dev
 ```
 
 - **Passwort:** `beispiel123`. Der Wiederherstellungscode steht nach dem Erzeugen in der Ausgabe.
@@ -58,6 +58,11 @@ $env:VERMOEGENSBLICK_DATEN = "$PWDeispiel-daten"; npm run tauri dev
   „bald fällig“ und „Stand vom“ zur Vorführung passen.
 - **Sicher:** Das Skript ersetzt einen Ordner nur, wenn er leer ist oder schon eine Beispiel-Datenbank
   enthält (Datei `BEISPIEL.txt`). Echte Daten werden nie überschrieben.
+- **Anderer Ordner:** `cargo run --example beispiel -- C:\Pfad\zum\Ordner`.
+- **Karte „Festgeld fällig“ testen:** Mit einem Stichtag mindestens 20 Tage vor heute ist das
+  „Festgeld 1 Jahr“ heute schon fällig, und „Werte aktualisieren“ fragt nach Auszahlung oder Verlängerung.
+- **Wie benutzt:** „Zuletzt aktualisiert“ steht auf dem Ende des Vormonats, der Wiederherstellungscode
+  gilt als ausgedruckt.
 - **Für die fertige Exe** (Prüfstein): den Ordner `beispiel-daten` neben die Exe legen und die Exe mit
   gesetzter Umgebungsvariable starten, z. B. per Verknüpfung auf eine `.cmd`-Datei mit
   `set VERMOEGENSBLICK_DATEN=%~dp0beispiel-daten` und `start "" "%~dp0Vermögensblick.exe"`.
@@ -76,7 +81,8 @@ Inhalt (Stichtag = Tag des Erzeugens; „Monat 0“ = Ende des Vormonats):
 | | Festgeld 1 Jahr | Festgeld | 30.000 €, **in 20 Tagen fällig** |
 | | Tagesgeld | Tagesgeld | 2,5 % Zins, zusammen mit dem Festgeld über 100.000 € bei einer Bank |
 
-Wertstände gibt es monatlich über 16 Monate, mit einer Lücke von zwei Monaten (vor 5 und 6 Monaten).
+Wertstände gibt es monatlich über 16 Monate, mit einer Lücke von zwei Monaten (vor 5 und 6 Monaten;
+gekauft wird dort trotzdem). Festgeld hat wie in der App nur einen Wertstand (hier am Beginn), weil „Werte aktualisieren“ laufendes Festgeld überspringt.
 Der Test `src-tauri/tests/beispiel.rs` prüft diese Punkte.
 
 ## Einrichtung auf dem Zielrechner
