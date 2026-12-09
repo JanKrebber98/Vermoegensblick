@@ -84,6 +84,18 @@ fn inhalt_wie_im_vorgang() {
         let monat = beispiel::monatsende(stichtag(), m).format("%Y-%m").to_string();
         assert_eq!(zahl(&conn, &format!("SELECT count(*) FROM wertstand WHERE substr(datum, 1, 7) = '{monat}'")), 0, "Lücke {monat}");
     }
+    // In der Lücke läuft der Sparplan weiter (nur der Wertstand fehlt)
+    let luecke = beispiel::monatsende(stichtag(), beispiel::LUECKE[0]).format("%Y-%m").to_string();
+    assert!(zahl(&conn, &format!("SELECT count(*) FROM buchung WHERE substr(datum, 1, 7) = '{luecke}'")) >= 1);
+    // Wie benutzt: zuletzt aktualisiert Ende des Vormonats, Wiederherstellungscode bestätigt
+    let einstellung = |k: &str| -> String {
+        conn.query_row("SELECT wert FROM einstellung WHERE schluessel = ?1", [k], |r| r.get(0)).unwrap()
+    };
+    assert_eq!(einstellung("letzte_aktualisierung"), "2026-11-30");
+    assert_eq!(einstellung("wiederherstellungscode_bestaetigt"), "2026-12-09");
+    // Festgeld wie in der App: ein Wertstand beim Anlegen
+    assert_eq!(zahl(&conn, "SELECT count(*) FROM wertstand w JOIN position p ON p.id = w.position_id WHERE p.typ_id = 5 AND w.datum = p.beginn"), 2);
+    assert_eq!(zahl(&conn, "SELECT count(*) FROM wertstand w JOIN position p ON p.id = w.position_id WHERE p.typ_id = 5"), 2);
     // „Stand vom“: eine Anlage zuletzt vor Monaten gepflegt
     assert!(zahl(&conn, "SELECT count(*) FROM (SELECT position_id FROM wertstand GROUP BY position_id HAVING max(datum) < '2026-10-01')") >= 1);
 

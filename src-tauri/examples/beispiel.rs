@@ -19,8 +19,11 @@
 //!   die „Beispiel AG“ im genauen Weg mit zwei Käufen und einem Verkauf
 //! - Festgeld: eines läuft noch Monate, eines wird in 20 Tagen fällig
 //! - Tagesgeld mit Zins
-//! - Monatliche Wertstände über 16 Monate mit einer Lücke von zwei Monaten; die APO zuletzt vor
-//!   drei Monaten gepflegt („Stand vom“)
+//! - Monatliche Wertstände über 16 Monate mit einer Lücke von zwei Monaten (gekauft wird dort
+//!   trotzdem); die APO zuletzt vor drei Monaten gepflegt („Stand vom“); Festgeld wie in der App nur
+//!   mit dem Wertstand vom Anlegen
+//! - Einstellungen wie nach einem Jahr Benutzung: zuletzt aktualisiert Ende des Vormonats,
+//!   Wiederherstellungscode bestätigt
 //! - Bank C mit mehr als 100.000 € (Hinweis Einlagensicherung)
 
 use std::path::Path;
@@ -68,10 +71,6 @@ fn cent(euro: f64) -> i64 {
 fn kurs(basis: f64, m: i32, trend: f64, welle: f64, phase: f64) -> f64 {
     let t = f64::from(m - ERSTER_MONAT);
     ((basis * (1.0 + trend * t / 15.0 + welle * (t * 0.9 + phase).sin())) * 100.0).round() / 100.0
-}
-
-fn monate_mit_stand() -> impl Iterator<Item = i32> {
-    (ERSTER_MONAT..=0).filter(|m| !LUECKE.contains(m))
 }
 
 struct Db<'a> {
@@ -182,7 +181,8 @@ fn wertpapier_einfach(
     umrechnung: Option<&str>,
 ) -> rusqlite::Result<()> {
     let mut stueck = 0.0;
-    for m in monate_mit_stand().filter(|m| *m <= bis) {
+    // Gekauft wird auch in den Lückenmonaten (Sparplan läuft weiter); nur der Wertstand fehlt dort
+    for m in (ERSTER_MONAT..=bis).filter(|m| *m <= 0) {
         let datum = monatsende(stichtag, m);
         let k = kurse(m);
         let faktor = umrechnung.map_or(1.0, |u| u.parse::<f64>().unwrap());
@@ -198,7 +198,9 @@ fn wertpapier_einfach(
         for (_, s) in nachkaeufe.iter().filter(|(nm, _)| *nm == m) {
             kauf(*s)?;
         }
-        d.stand_stueck(pos, datum, stueck, k, umrechnung)?;
+        if !LUECKE.contains(&m) {
+            d.stand_stueck(pos, datum, stueck, k, umrechnung)?;
+        }
     }
     Ok(())
 }
@@ -232,7 +234,7 @@ pub fn befuellen(conn: &mut Connection, stichtag: NaiveDate) -> rusqlite::Result
         let ak = |m: i32| kurs(80.0, m, 0.30, 0.05, 2.1);
         let buchungen = [(ERSTER_MONAT, "kauf", 50.0), (-9, "kauf", 30.0), (-3, "verkauf", 20.0)];
         let mut stueck = 0.0;
-        for m in monate_mit_stand() {
+        for m in ERSTER_MONAT..=0 {
             let datum = monatsende(stichtag, m);
             for (_, art, s) in buchungen.iter().filter(|(bm, _, _)| *bm == m) {
                 // Abrechnung: Kurs × Stück, beim Kauf plus, beim Verkauf minus 4,90 € Gebühr
@@ -240,7 +242,9 @@ pub fn befuellen(conn: &mut Connection, stichtag: NaiveDate) -> rusqlite::Result
                 d.buchung(beispiel, datum, art, Some(*s), cent(betrag))?;
                 stueck += if *art == "kauf" { *s } else { -*s };
             }
-            d.stand_stueck(beispiel, datum, stueck, ak(m), None)?;
+            if !LUECKE.contains(&m) {
+                d.stand_stueck(beispiel, datum, stueck, ak(m), None)?;
+            }
         }
         d.ertrag(beispiel, monatsende(stichtag, -7), "dividende", 13500, 3561)?;
 
@@ -267,21 +271,18 @@ pub fn befuellen(conn: &mut Connection, stichtag: NaiveDate) -> rusqlite::Result
         let fg_lang = d.position(bank_c, FESTGELD, "Festgeld 2 Jahre", "EUR", "einfach", Some("3.2"), Some((fg_beginn, fg_beginn + Months::new(24))), 0)?;
         d.feld(fg_lang, FESTGELD, "zinsauszahlung", "am Ende")?;
         d.feld(fg_lang, FESTGELD, "verlaengerung", "0")?;
+        // Wie in der App: ein Wertstand beim Anlegen; laufendes Festgeld überspringt der Werte-Assistent
         d.buchung(fg_lang, fg_beginn, "einzahlung", None, 6_000_000)?;
-        for m in monate_mit_stand().filter(|m| monatsende(stichtag, *m) >= fg_beginn) {
-            d.stand_betrag(fg_lang, monatsende(stichtag, m), 6_000_000)?;
-        }
+        d.stand_betrag(fg_lang, fg_beginn, 6_000_000)?;
 
         // Festgeld über ein Jahr, in 20 Tagen fällig
         let fg_faellig = stichtag + chrono::Days::new(20);
         let fg_kurz_beginn = fg_faellig - Months::new(12);
-        let fg_kurz = d.position(bank_c, FESTGELD, "Festgeld 1 Jahr", "EUR", "einfach", Some("3.0"), Some((fg_kurz_beginn, fg_faellig)), 1)?;
+        let fg_kurz = d.position(bank_c, FESTGELD, "Festgeld 1 Jahr", "EUR", "einfach", Some("3"), Some((fg_kurz_beginn, fg_faellig)), 1)?;
         d.feld(fg_kurz, FESTGELD, "zinsauszahlung", "am Ende")?;
         d.feld(fg_kurz, FESTGELD, "verlaengerung", "1")?;
         d.buchung(fg_kurz, fg_kurz_beginn, "einzahlung", None, 3_000_000)?;
-        for m in monate_mit_stand().filter(|m| monatsende(stichtag, *m) >= fg_kurz_beginn) {
-            d.stand_betrag(fg_kurz, monatsende(stichtag, m), 3_000_000)?;
-        }
+        d.stand_betrag(fg_kurz, fg_kurz_beginn, 3_000_000)?;
 
         // Tagesgeld: Zinsen jeden Monat gutgeschrieben, eine Einzahlung zwischendurch
         let tg = d.position(bank_c, TAGESGELD, "Tagesgeld", "EUR", "einfach", Some("2.5"), None, 2)?;
@@ -301,6 +302,16 @@ pub fn befuellen(conn: &mut Connection, stichtag: NaiveDate) -> rusqlite::Result
             if !LUECKE.contains(&m) {
                 d.stand_betrag(tg, datum, betrag.round() as i64)?;
             }
+        }
+
+        // Wie eine benutzte Datenbank: zuletzt Ende des Vormonats aktualisiert, Wiederherstellungscode
+        // bestätigt (sonst stünde der gelbe Hinweis auf jeder Seite)
+        for (schluessel, wert) in [("letzte_aktualisierung", monatsende(stichtag, 0)), ("wiederherstellungscode_bestaetigt", stichtag)] {
+            tx.execute(
+                "INSERT INTO einstellung (schluessel, wert) VALUES (?1, ?2)
+                 ON CONFLICT(schluessel) DO UPDATE SET wert = excluded.wert",
+                params![schluessel, iso(wert)],
+            )?;
         }
     }
     tx.commit()
@@ -343,18 +354,33 @@ pub fn erzeugen(
 
 #[allow(dead_code)]
 fn main() {
+    let abbrechen = |text: &str| -> ! {
+        eprintln!("Fehler: {text}");
+        eprintln!("Aufruf: cargo run --example beispiel -- [ORDNER] [--stichtag JJJJ-MM-TT]");
+        std::process::exit(2);
+    };
+    let heute = chrono::Local::now().date_naive();
     let mut args = std::env::args().skip(1);
-    let mut ordner = None;
-    let mut stichtag = chrono::Local::now().date_naive();
+    let mut ordner: Option<String> = None;
+    let mut stichtag = heute;
     while let Some(a) = args.next() {
         if a == "--stichtag" {
-            let t = args.next().expect("--stichtag braucht ein Datum JJJJ-MM-TT");
-            stichtag = NaiveDate::parse_from_str(&t, "%Y-%m-%d").expect("Datum als JJJJ-MM-TT");
-        } else {
-            ordner = Some(a);
+            let t = args.next().unwrap_or_else(|| abbrechen("--stichtag braucht ein Datum"));
+            stichtag = NaiveDate::parse_from_str(&t, "%Y-%m-%d").unwrap_or_else(|_| abbrechen("Datum bitte als JJJJ-MM-TT"));
+        } else if a.starts_with('-') {
+            abbrechen(&format!("unbekannte Angabe {a}"));
+        } else if ordner.replace(a).is_some() {
+            abbrechen("bitte nur einen Ordner angeben");
         }
     }
-    let ordner = std::path::PathBuf::from(ordner.unwrap_or_else(|| "../beispiel-daten".into()));
+    // Die App lehnt Buchungen in der Zukunft ab
+    if stichtag > heute {
+        abbrechen("der Stichtag darf nicht in der Zukunft liegen");
+    }
+    // Standard: neben dem Projekt, egal von wo aus gestartet
+    let ordner = ordner
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("beispiel-daten"));
     match erzeugen(&ordner, stichtag, crypto::einrichten) {
         Ok(code) => {
             let voll = std::path::absolute(&ordner).unwrap_or(ordner);
