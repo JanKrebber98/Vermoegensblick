@@ -35,13 +35,19 @@ export function massgeblicherStand(staende: readonly Wertstand[], stichtag: stri
   return bester;
 }
 
-/** Wert in der Währung der Position, oder `null`, wenn eine nötige Angabe fehlt. */
+/**
+ * Wert in der Währung der Position, oder `null`, wenn eine nötige Angabe fehlt. Ein Wertstand nur mit
+ * Betrag zählt auch bei Wertpapieren: so bleiben ältere Stände rechenbar, wenn eine Anlage aus einer
+ * Betrags-Art in einen Wertpapier-Typ verschoben wurde (KAN-150).
+ */
 function wertInWaehrung(art: Eingabeart, s: Wertstand): Dezimal | null {
   switch (art) {
     case "stueck_kurs":
-      return s.stueckzahl === null || s.kurs === null ? null : Big(s.stueckzahl).times(s.kurs);
+      if (s.stueckzahl === null || s.kurs === null) return s.betrag === null ? null : centZuEuro(s.betrag);
+      return Big(s.stueckzahl).times(s.kurs);
     case "nennwert_kurs_prozent":
-      return s.stueckzahl === null || s.kurs === null ? null : Big(s.stueckzahl).times(s.kurs).div(100);
+      if (s.stueckzahl === null || s.kurs === null) return s.betrag === null ? null : centZuEuro(s.betrag);
+      return Big(s.stueckzahl).times(s.kurs).div(100);
     case "betrag_zins_laufzeit":
     case "betrag_zins":
     case "nur_betrag":

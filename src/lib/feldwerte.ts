@@ -6,6 +6,7 @@
 import type { Feldart } from "./daten/tabellen";
 import { type Eingabe, leseBetragCent, leseDatum, leseDezimal } from "./rechnen/eingabe";
 import { zeigeBetrag, zeigeDatum, zeigeZahl } from "./rechnen/anzeige";
+import { centZuEuro } from "./rechnen/dezimal";
 
 export function feldWertLesen(
   feldart: Feldart,
@@ -54,5 +55,21 @@ export function feldWertAnzeigen(feldart: Feldart, wert: string | null): string 
       return zeigeDatum(wert);
     case "ja_nein":
       return wert === "1" ? "Ja" : "Nein";
+  }
+}
+
+/** Gespeicherter Wert → Text im Eingabefeld (zum Bearbeiten, KAN-148); `feldWertLesen` liest ihn wieder. */
+export function feldWertAlsEingabe(feldart: Feldart, wert: string | null): string {
+  if (wert === null) return "";
+  switch (feldart) {
+    case "zahl":
+    case "prozent":
+      return wert.replace(".", ",");
+    case "betrag":
+      return centZuEuro(Number(wert)).toFixed(2).replace(".", ",");
+    case "datum":
+      return zeigeDatum(wert);
+    default:
+      return wert;
   }
 }
