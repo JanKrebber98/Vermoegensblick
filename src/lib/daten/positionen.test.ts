@@ -4,7 +4,11 @@ const abfrage = vi.fn();
 const ausfuehren = vi.fn();
 vi.mock("../db", () => ({ db: { abfrage: (...a: unknown[]) => abfrage(...a), ausfuehren: (...a: unknown[]) => ausfuehren(...a) } }));
 const imLauf = new Set<number>();
-vi.mock("./aktualisieren", () => ({ gemerkt: (id: number) => (imLauf.has(id) ? {} : null) }));
+const lauf = { offen: false };
+vi.mock("./aktualisieren", () => ({
+  gemerkt: (id: number) => (imLauf.has(id) ? {} : null),
+  laufLesen: async () => (lauf.offen ? {} : null),
+}));
 
 const { aendern, rueckgaengig, verlaufLeeren } = await import("./aenderungen");
 const { anlageBearbeiten, anlageEntfernen, anlageInKonto, anlageInTyp, anlageZuGenau } = await import("./positionen");
@@ -56,6 +60,7 @@ beforeEach(() => {
   ausfuehren.mockReset();
   ausfuehren.mockResolvedValue([]);
   imLauf.clear();
+  lauf.offen = false;
   verlaufLeeren();
 });
 
@@ -113,7 +118,7 @@ describe("Anlage verschieben", () => {
       [4, "einfach", 5],
       ["10", 100000, 10],
       ["einzahlung", null, 100000, 20],
-      ["auszahlung", null, 50000, 21],
+      ["auszahlung", null, 70000, 21],
     ]);
     await rueckgaengig();
     expect(letzteBefehle().map((b) => b.params)).toEqual([
@@ -132,6 +137,12 @@ describe("Anlage verschieben", () => {
     expect(letzteBefehle()[1].params).toEqual([5, "2026-12-09", "10", "100", null, null]);
     await rueckgaengig();
     expect(letzteBefehle()[0]).toEqual({ sql: "DELETE FROM wertstand WHERE id = ?", params: [77] });
+  });
+
+  it("Betrag → Wertpapier nicht, solange „Werte aktualisieren“ offen ist (KAN-300)", async () => {
+    datenbank({ position: { typ_id: 4 } });
+    lauf.offen = true;
+    await expect(aendern(anlageInTyp(5, 2, { datum: "2026-12-09", stueckzahl: "10", kurs: "100" }))).rejects.toThrow("Werte aktualisieren");
   });
 });
 
@@ -154,6 +165,18 @@ describe("Einfach → genau (KAN-151)", () => {
     await expect(aendern(anlageZuGenau(5))).rejects.toThrow("Werte aktualisieren");
     datenbank({ position: { typ_id: 4 } });
     await expect(aendern(anlageZuGenau(5))).rejects.toThrow("nur bei Wertpapieren");
+    expect(ausfuehren).not.toHaveBeenCalled();
+  });
+
+  it("nicht ohne Stückzahl, sonst gäbe es keinen Kauf (KAN-300)", async () => {
+    datenbank({ staende: [ws(10, "2026-01-01", null, null, 5000)], buchungen: [bu(20, "2026-01-01", "einzahlung", null, 5000)] });
+    await expect(aendern(anlageZuGenau(5))).rejects.toThrow("keine Stückzahl");
+    expect(ausfuehren).not.toHaveBeenCalled();
+  });
+
+  it("Stück → Nennwert nicht, wenn mehr als 2 Nachkommastellen herauskämen (KAN-300)", async () => {
+    datenbank({ staende: [ws(10, "2026-01-01", "1.23456", "100")] });
+    await expect(aendern(anlageInTyp(5, 3, null))).rejects.toThrow("nicht genau als Nennwert");
     expect(ausfuehren).not.toHaveBeenCalled();
   });
 });
