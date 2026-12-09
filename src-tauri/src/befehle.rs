@@ -28,6 +28,8 @@ pub struct AppZustand {
     warnung: Mutex<Option<String>>,
 }
 
+const GESPERRT: &str = "Die Datenbank ist gesperrt. Bitte zuerst anmelden.";
+
 fn sperre<T>(m: &Mutex<T>) -> Result<std::sync::MutexGuard<'_, T>, String> {
     m.lock().map_err(|_| "Interne Sperre defekt. Bitte das Programm neu starten.".to_string())
 }
@@ -129,11 +131,26 @@ impl AppZustand {
     }
 
     /// Gibt das Ergebnis unverändert weiter und schreibt einen Fehler vorher ins Protokoll.
+    /// „Gesperrt“ ist erwartet (automatisches Sperren, während noch eine Abfrage läuft).
     fn mitschreiben<T>(&self, quelle: &str, r: Result<T, String>) -> Result<T, String> {
         if let Err(e) = &r {
-            self.protokollieren(quelle, e);
+            if e != GESPERRT {
+                self.protokollieren(quelle, e);
+            }
         }
         r
+    }
+
+    /// Fehler beim Entschlüsseln: falsches Passwort oder falscher Code sind erwartet, alles andere
+    /// (Schlüsseldatei beschädigt, keine Zufallszahlen) kommt ins Protokoll.
+    fn krypto<T>(&self, quelle: &str, r: Result<T, crypto::KryptoFehler>) -> Result<T, String> {
+        r.map_err(|e| {
+            let text = e.to_string();
+            if !matches!(e, crypto::KryptoFehler::FalschesPasswort | crypto::KryptoFehler::FalscherCode) {
+                self.protokollieren(quelle, &text);
+            }
+            text
+        })
     }
 
     fn warnen(&self, text: String) {
@@ -174,7 +191,7 @@ impl AppZustand {
 
     fn mit_sitzung<T>(&self, f: impl FnOnce(&mut Sitzung) -> Result<T, String>) -> Result<T, String> {
         let mut guard = sperre(&self.sitzung)?;
-        let sitzung = guard.as_mut().ok_or("Die Datenbank ist gesperrt. Bitte zuerst anmelden.")?;
+        let sitzung = guard.as_mut().ok_or(GESPERRT)?;
         f(sitzung)
     }
 
@@ -235,9 +252,9 @@ pub async fn einrichten(zustand: State<'_, AppZustand>, passwort: String) -> Res
     if zustand.schluessel_vorhanden() || zustand.db_pfad().exists() {
         return Err("Es sind bereits Daten vorhanden. Bitte mit dem Passwort anmelden.".into());
     }
-    zustand.ordner_beschreibbar()?;
-    let e = crypto::einrichten(&passwort).map_err(|e| e.to_string())?;
-    zustand.schluessel_neu_schreiben(&e.datei)?;
+    zustand.mitschreiben("einrichten", zustand.ordner_beschreibbar())?;
+    let e = zustand.krypto("einrichten", crypto::einrichten(&passwort))?;
+    zustand.mitschreiben("einrichten", zustand.schluessel_neu_schreiben(&e.datei))?;
     let ergebnis = db::anlegen(&zustand.db_pfad(), &e.db_key)
         .map_err(|e| e.to_string())
         .and_then(|conn| zustand.sitzung_starten(conn));
@@ -260,8 +277,8 @@ pub async fn entsperren(zustand: State<'_, AppZustand>, passwort: String) -> Res
     if zustand.ist_entsperrt()? {
         return Ok(());
     }
-    let datei = zustand.schluessel_lesen()?;
-    let key = crypto::mit_passwort(&datei, &passwort).map_err(|e| e.to_string())?;
+    let datei = zustand.mitschreiben("anmelden", zustand.schluessel_lesen())?;
+    let key = zustand.krypto("anmelden", crypto::mit_passwort(&datei, &passwort))?;
     zustand.anmelden(key)
 }
 
@@ -276,16 +293,19 @@ pub async fn mit_code_entsperren(
         return Err("Das neue Passwort muss mindestens 6 Zeichen haben.".into());
     }
     let _v = sperre(&zustand.vorgang)?;
-    let mut datei = zustand.schluessel_lesen()?;
-    let key = crypto::mit_code(&datei, &code).map_err(|e| e.to_string())?;
-    // Erst prüfen, dass die Datenbank mit diesem Schlüssel aufgeht, dann das Passwort ändern.
-    let conn = db::oeffnen(&zustand.db_pfad(), &key).map_err(|e| e.to_string())?;
-    crypto::passwort_setzen(&mut datei, &key, &neues_passwort).map_err(|e| e.to_string())?;
-    zustand.schluessel_ersetzen(&datei)?;
-    if zustand.ist_entsperrt()? {
-        return Ok(());
-    }
-    zustand.sitzung_starten(conn)
+    let mut datei = zustand.mitschreiben("anmelden mit code", zustand.schluessel_lesen())?;
+    let key = zustand.krypto("anmelden mit code", crypto::mit_code(&datei, &code))?;
+    let r = (|| {
+        // Erst prüfen, dass die Datenbank mit diesem Schlüssel aufgeht, dann das Passwort ändern.
+        let conn = db::oeffnen(&zustand.db_pfad(), &key).map_err(|e| e.to_string())?;
+        crypto::passwort_setzen(&mut datei, &key, &neues_passwort).map_err(|e| e.to_string())?;
+        zustand.schluessel_ersetzen(&datei)?;
+        if zustand.ist_entsperrt()? {
+            return Ok(());
+        }
+        zustand.sitzung_starten(conn)
+    })();
+    zustand.mitschreiben("anmelden mit code", r)
 }
 
 #[tauri::command]
@@ -298,21 +318,24 @@ pub async fn passwort_aendern(
         return Err("Das neue Passwort muss mindestens 6 Zeichen haben.".into());
     }
     let _v = sperre(&zustand.vorgang)?;
-    let mut datei = zustand.schluessel_lesen()?;
-    let key = crypto::mit_passwort(&datei, &altes).map_err(|e| e.to_string())?;
-    crypto::passwort_setzen(&mut datei, &key, &neues).map_err(|e| e.to_string())?;
-    zustand.schluessel_ersetzen(&datei)
+    let mut datei = zustand.mitschreiben("passwort aendern", zustand.schluessel_lesen())?;
+    let key = zustand.krypto("passwort aendern", crypto::mit_passwort(&datei, &altes))?;
+    let r = crypto::passwort_setzen(&mut datei, &key, &neues)
+        .map_err(|e| e.to_string())
+        .and_then(|_| zustand.schluessel_ersetzen(&datei));
+    zustand.mitschreiben("passwort aendern", r)
 }
 
 /// Neuer Wiederherstellungscode (z. B. wenn der alte nie ausgedruckt wurde). Der alte wird ungültig.
 #[tauri::command]
 pub async fn neuer_wiederherstellungscode(zustand: State<'_, AppZustand>, passwort: String) -> Result<String, String> {
     let _v = sperre(&zustand.vorgang)?;
-    let mut datei = zustand.schluessel_lesen()?;
-    let key = crypto::mit_passwort(&datei, &passwort).map_err(|e| e.to_string())?;
-    let code = crypto::code_erneuern(&mut datei, &key).map_err(|e| e.to_string())?;
-    zustand.schluessel_ersetzen(&datei)?;
-    Ok(code)
+    let mut datei = zustand.mitschreiben("neuer code", zustand.schluessel_lesen())?;
+    let key = zustand.krypto("neuer code", crypto::mit_passwort(&datei, &passwort))?;
+    let r = crypto::code_erneuern(&mut datei, &key)
+        .map_err(|e| e.to_string())
+        .and_then(|code| zustand.schluessel_ersetzen(&datei).map(|_| code));
+    zustand.mitschreiben("neuer code", r)
 }
 
 // Die folgenden Befehle laufen nicht auf dem Haupt-Thread (`async`), damit z. B. eine
