@@ -11,6 +11,7 @@ use tauri::State;
 
 use crate::crypto::{self, DbKey, Schluesseldatei};
 use crate::db::{self, Befehl, Ergebnis, Sicherung, DB_DATEI, SCHLUESSEL_DATEI, SICHERUNGS_ORDNER};
+use crate::protokoll;
 
 pub struct Sitzung {
     pub conn: Connection,
@@ -26,6 +27,8 @@ pub struct AppZustand {
     /// Letzte nicht-blockierende Warnung, z. B. eine fehlgeschlagene automatische Sicherung.
     warnung: Mutex<Option<String>>,
 }
+
+const GESPERRT: &str = "Die Datenbank ist gesperrt. Bitte zuerst anmelden.";
 
 fn sperre<T>(m: &Mutex<T>) -> Result<std::sync::MutexGuard<'_, T>, String> {
     m.lock().map_err(|_| "Interne Sperre defekt. Bitte das Programm neu starten.".to_string())
@@ -122,8 +125,37 @@ impl AppZustand {
         Ok(())
     }
 
+    /// Schreibt einen unerwarteten Fehler ins Fehlerprotokoll (KAN-276).
+    pub fn protokollieren(&self, quelle: &str, meldung: &str) {
+        protokoll::schreiben(&self.daten_ordner, quelle, meldung, None);
+    }
+
+    /// Gibt das Ergebnis unverändert weiter und schreibt einen Fehler vorher ins Protokoll.
+    /// „Gesperrt“ ist erwartet (automatisches Sperren, während noch eine Abfrage läuft).
+    fn mitschreiben<T>(&self, quelle: &str, r: Result<T, String>) -> Result<T, String> {
+        if let Err(e) = &r {
+            if e != GESPERRT {
+                self.protokollieren(quelle, e);
+            }
+        }
+        r
+    }
+
+    /// Fehler beim Entschlüsseln: falsches Passwort oder falscher Code sind erwartet, alles andere
+    /// (Schlüsseldatei beschädigt, keine Zufallszahlen) kommt ins Protokoll.
+    fn krypto<T>(&self, quelle: &str, r: Result<T, crypto::KryptoFehler>) -> Result<T, String> {
+        r.map_err(|e| {
+            let text = e.to_string();
+            if !matches!(e, crypto::KryptoFehler::FalschesPasswort | crypto::KryptoFehler::FalscherCode) {
+                self.protokollieren(quelle, &text);
+            }
+            text
+        })
+    }
+
     fn warnen(&self, text: String) {
         eprintln!("{text}");
+        self.protokollieren("warnung", &text);
         if let Ok(mut w) = self.warnung.lock() {
             *w = Some(text);
         }
@@ -147,8 +179,10 @@ impl AppZustand {
     }
 
     fn anmelden(&self, key: DbKey) -> Result<(), String> {
-        let conn = db::oeffnen(&self.db_pfad(), &key).map_err(|e| e.to_string())?;
-        self.sitzung_starten(conn)
+        let r = db::oeffnen(&self.db_pfad(), &key)
+            .map_err(|e| e.to_string())
+            .and_then(|conn| self.sitzung_starten(conn));
+        self.mitschreiben("anmelden", r)
     }
 
     fn ist_entsperrt(&self) -> Result<bool, String> {
@@ -157,7 +191,7 @@ impl AppZustand {
 
     fn mit_sitzung<T>(&self, f: impl FnOnce(&mut Sitzung) -> Result<T, String>) -> Result<T, String> {
         let mut guard = sperre(&self.sitzung)?;
-        let sitzung = guard.as_mut().ok_or("Die Datenbank ist gesperrt. Bitte zuerst anmelden.")?;
+        let sitzung = guard.as_mut().ok_or(GESPERRT)?;
         f(sitzung)
     }
 
@@ -218,9 +252,9 @@ pub async fn einrichten(zustand: State<'_, AppZustand>, passwort: String) -> Res
     if zustand.schluessel_vorhanden() || zustand.db_pfad().exists() {
         return Err("Es sind bereits Daten vorhanden. Bitte mit dem Passwort anmelden.".into());
     }
-    zustand.ordner_beschreibbar()?;
-    let e = crypto::einrichten(&passwort).map_err(|e| e.to_string())?;
-    zustand.schluessel_neu_schreiben(&e.datei)?;
+    zustand.mitschreiben("einrichten", zustand.ordner_beschreibbar())?;
+    let e = zustand.krypto("einrichten", crypto::einrichten(&passwort))?;
+    zustand.mitschreiben("einrichten", zustand.schluessel_neu_schreiben(&e.datei))?;
     let ergebnis = db::anlegen(&zustand.db_pfad(), &e.db_key)
         .map_err(|e| e.to_string())
         .and_then(|conn| zustand.sitzung_starten(conn));
@@ -230,7 +264,9 @@ pub async fn einrichten(zustand: State<'_, AppZustand>, passwort: String) -> Res
         let _ = std::fs::remove_file(zustand.db_pfad());
         let _ = std::fs::remove_file(zustand.schluessel_pfad());
         let _ = std::fs::remove_dir_all(zustand.daten_ordner.join(SICHERUNGS_ORDNER));
-        return Err(format!("Einrichten fehlgeschlagen, bitte erneut versuchen: {fehler}"));
+        let text = format!("Einrichten fehlgeschlagen, bitte erneut versuchen: {fehler}");
+        zustand.protokollieren("einrichten", &text);
+        return Err(text);
     }
     Ok(e.wiederherstellungscode)
 }
@@ -241,8 +277,8 @@ pub async fn entsperren(zustand: State<'_, AppZustand>, passwort: String) -> Res
     if zustand.ist_entsperrt()? {
         return Ok(());
     }
-    let datei = zustand.schluessel_lesen()?;
-    let key = crypto::mit_passwort(&datei, &passwort).map_err(|e| e.to_string())?;
+    let datei = zustand.mitschreiben("anmelden", zustand.schluessel_lesen())?;
+    let key = zustand.krypto("anmelden", crypto::mit_passwort(&datei, &passwort))?;
     zustand.anmelden(key)
 }
 
@@ -257,16 +293,19 @@ pub async fn mit_code_entsperren(
         return Err("Das neue Passwort muss mindestens 6 Zeichen haben.".into());
     }
     let _v = sperre(&zustand.vorgang)?;
-    let mut datei = zustand.schluessel_lesen()?;
-    let key = crypto::mit_code(&datei, &code).map_err(|e| e.to_string())?;
-    // Erst prüfen, dass die Datenbank mit diesem Schlüssel aufgeht, dann das Passwort ändern.
-    let conn = db::oeffnen(&zustand.db_pfad(), &key).map_err(|e| e.to_string())?;
-    crypto::passwort_setzen(&mut datei, &key, &neues_passwort).map_err(|e| e.to_string())?;
-    zustand.schluessel_ersetzen(&datei)?;
-    if zustand.ist_entsperrt()? {
-        return Ok(());
-    }
-    zustand.sitzung_starten(conn)
+    let mut datei = zustand.mitschreiben("anmelden mit code", zustand.schluessel_lesen())?;
+    let key = zustand.krypto("anmelden mit code", crypto::mit_code(&datei, &code))?;
+    let r = (|| {
+        // Erst prüfen, dass die Datenbank mit diesem Schlüssel aufgeht, dann das Passwort ändern.
+        let conn = db::oeffnen(&zustand.db_pfad(), &key).map_err(|e| e.to_string())?;
+        crypto::passwort_setzen(&mut datei, &key, &neues_passwort).map_err(|e| e.to_string())?;
+        zustand.schluessel_ersetzen(&datei)?;
+        if zustand.ist_entsperrt()? {
+            return Ok(());
+        }
+        zustand.sitzung_starten(conn)
+    })();
+    zustand.mitschreiben("anmelden mit code", r)
 }
 
 #[tauri::command]
@@ -279,21 +318,24 @@ pub async fn passwort_aendern(
         return Err("Das neue Passwort muss mindestens 6 Zeichen haben.".into());
     }
     let _v = sperre(&zustand.vorgang)?;
-    let mut datei = zustand.schluessel_lesen()?;
-    let key = crypto::mit_passwort(&datei, &altes).map_err(|e| e.to_string())?;
-    crypto::passwort_setzen(&mut datei, &key, &neues).map_err(|e| e.to_string())?;
-    zustand.schluessel_ersetzen(&datei)
+    let mut datei = zustand.mitschreiben("passwort aendern", zustand.schluessel_lesen())?;
+    let key = zustand.krypto("passwort aendern", crypto::mit_passwort(&datei, &altes))?;
+    let r = crypto::passwort_setzen(&mut datei, &key, &neues)
+        .map_err(|e| e.to_string())
+        .and_then(|_| zustand.schluessel_ersetzen(&datei));
+    zustand.mitschreiben("passwort aendern", r)
 }
 
 /// Neuer Wiederherstellungscode (z. B. wenn der alte nie ausgedruckt wurde). Der alte wird ungültig.
 #[tauri::command]
 pub async fn neuer_wiederherstellungscode(zustand: State<'_, AppZustand>, passwort: String) -> Result<String, String> {
     let _v = sperre(&zustand.vorgang)?;
-    let mut datei = zustand.schluessel_lesen()?;
-    let key = crypto::mit_passwort(&datei, &passwort).map_err(|e| e.to_string())?;
-    let code = crypto::code_erneuern(&mut datei, &key).map_err(|e| e.to_string())?;
-    zustand.schluessel_ersetzen(&datei)?;
-    Ok(code)
+    let mut datei = zustand.mitschreiben("neuer code", zustand.schluessel_lesen())?;
+    let key = zustand.krypto("neuer code", crypto::mit_passwort(&datei, &passwort))?;
+    let r = crypto::code_erneuern(&mut datei, &key)
+        .map_err(|e| e.to_string())
+        .and_then(|code| zustand.schluessel_ersetzen(&datei).map(|_| code));
+    zustand.mitschreiben("neuer code", r)
 }
 
 // Die folgenden Befehle laufen nicht auf dem Haupt-Thread (`async`), damit z. B. eine
@@ -301,32 +343,94 @@ pub async fn neuer_wiederherstellungscode(zustand: State<'_, AppZustand>, passwo
 
 #[tauri::command(async)]
 pub fn abfrage(zustand: State<'_, AppZustand>, befehl: Befehl) -> Result<Vec<Map<String, JsonValue>>, String> {
-    zustand.mit_sitzung(|s| db::abfrage(&s.conn, &befehl).map_err(|e| e.to_string()))
+    let r = zustand.mit_sitzung(|s| db::abfrage(&s.conn, &befehl).map_err(|e| e.to_string()));
+    zustand.mitschreiben("befehl abfrage", r)
 }
 
 #[tauri::command(async)]
 pub fn ausfuehren(zustand: State<'_, AppZustand>, befehle: Vec<Befehl>) -> Result<Vec<Ergebnis>, String> {
-    zustand.mit_sitzung(|s| db::ausfuehren(&mut s.conn, &befehle).map_err(|e| e.to_string()))
+    let r = zustand.mit_sitzung(|s| db::ausfuehren(&mut s.conn, &befehle).map_err(|e| e.to_string()));
+    zustand.mitschreiben("befehl ausfuehren", r)
 }
 
 #[tauri::command(async)]
 pub fn sichern(zustand: State<'_, AppZustand>) -> Result<Sicherung, String> {
     let ordner = zustand.daten_ordner.join(SICHERUNGS_ORDNER);
-    zustand.mit_sitzung(|s| {
+    let r = zustand.mit_sitzung(|s| {
         let sicherung = db::sichern(&s.conn, &zustand.daten_ordner, &ordner).map_err(|e| e.to_string())?;
         // Aufräumen darf scheitern, die Sicherung ist trotzdem gültig.
         let _ = db::aufraeumen(&ordner);
         Ok(sicherung)
-    })
+    });
+    zustand.mitschreiben("sicherung", r)
 }
 
 #[tauri::command(async)]
 pub fn sicherungen(zustand: State<'_, AppZustand>) -> Result<Vec<Sicherung>, String> {
-    db::sicherungen_auflisten(&zustand.daten_ordner.join(SICHERUNGS_ORDNER)).map_err(|e| e.to_string())
+    let r = db::sicherungen_auflisten(&zustand.daten_ordner.join(SICHERUNGS_ORDNER)).map_err(|e| e.to_string());
+    zustand.mitschreiben("sicherungen", r)
+}
+
+/// Fehler aus der Oberfläche (Absturz, unbehandelte Promise) ins Protokoll; scheitert nie.
+#[tauri::command(async)]
+pub fn fehler_melden(zustand: State<'_, AppZustand>, quelle: String, meldung: String, stapel: Option<String>) {
+    protokoll::schreiben(&zustand.daten_ordner, &quelle, &meldung, stapel.as_deref());
 }
 
 #[tauri::command]
 pub fn sperren(zustand: State<'_, AppZustand>) -> Result<(), String> {
     *sperre(&zustand.sitzung)? = None;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn zustand(ordner: &std::path::Path) -> AppZustand {
+        AppZustand {
+            daten_ordner: ordner.to_path_buf(),
+            sitzung: Mutex::new(None),
+            vorgang: Mutex::new(()),
+            warnung: Mutex::new(None),
+        }
+    }
+
+    #[test]
+    fn erwartete_fehler_kommen_nicht_ins_protokoll() {
+        let ordner = tempfile::tempdir().unwrap();
+        let z = zustand(ordner.path());
+        let r: Result<(), String> = z.krypto("anmelden", Err(crypto::KryptoFehler::FalschesPasswort));
+        assert_eq!(r.unwrap_err(), "Das Passwort ist falsch.");
+        let _ = z.krypto::<()>("anmelden mit code", Err(crypto::KryptoFehler::FalscherCode));
+        let _ = z.mitschreiben::<()>("befehl abfrage", Err(GESPERRT.into()));
+        let _ = z.mit_sitzung(|_| Ok(()));
+        assert_eq!(protokoll::lesen(ordner.path()), "");
+    }
+
+    #[test]
+    fn unerwartete_fehler_kommen_ins_protokoll_und_bleiben_unveraendert() {
+        let ordner = tempfile::tempdir().unwrap();
+        let z = zustand(ordner.path());
+        let r = z.krypto::<()>("anmelden", Err(crypto::KryptoFehler::Beschaedigt("Feld fehlt".into())));
+        assert_eq!(r.unwrap_err(), "Die Schlüsseldatei ist beschädigt: Feld fehlt");
+        let r = z.mitschreiben::<()>("befehl ausfuehren", Err("Datenbankfehler: UNIQUE constraint failed: konto.name".into()));
+        assert_eq!(r.unwrap_err(), "Datenbankfehler: UNIQUE constraint failed: konto.name");
+        let inhalt = protokoll::lesen(ordner.path());
+        assert_eq!(inhalt.lines().count(), 2, "{inhalt}");
+        assert!(inhalt.contains("| anmelden | Die Schlüsseldatei ist beschädigt: Feld fehlt"));
+        assert!(inhalt.contains("| befehl ausfuehren | Datenbankfehler: UNIQUE constraint failed: konto.name"));
+    }
+
+    #[test]
+    fn schluesselfehler_ohne_schluessel_in_der_meldung() {
+        // KAN-301: Keine Fehlermeldung beim Öffnen enthält den Schlüssel oder den SQL-Text dazu
+        let ordner = tempfile::tempdir().unwrap();
+        let pfad = ordner.path().join("kaputt.db");
+        std::fs::write(&pfad, b"keine Datenbank").unwrap();
+        let key: DbKey = [7u8; 32];
+        let fehler = db::oeffnen(&pfad, &key).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(!fehler.contains(&hex::encode(key)), "{fehler}");
+        assert!(!fehler.contains("PRAGMA"), "{fehler}");
+    }
 }
