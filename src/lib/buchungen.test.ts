@@ -10,7 +10,6 @@ import {
   eingabeAus,
   mitAenderung,
   preisJeStueck,
-  weichtAb,
   zusammenfassen,
 } from "./buchungen";
 
@@ -157,12 +156,5 @@ describe("Zusammenfassung und Anzeige", () => {
 
   it("Text für Rückgängig und Papierkorb", () => {
     expect(buchungText("stueck_kurs", kauf(1, "2024-03-15", "10", 90000))).toBe(`Kauf vom 15.03.2024 (10 Stück, 900,00${NB}€)`);
-  });
-
-  it("Hinweis, wenn der letzte Wertstand eine andere Stückzahl hat", () => {
-    const z = zusammenfassen([kauf(1, "2026-01-01", "10", 1000)], HEUTE);
-    expect(weichtAb(z, "10")).toBe(false);
-    expect(weichtAb(z, "12")).toBe(true);
-    expect(weichtAb(z, null)).toBe(false);
   });
 });

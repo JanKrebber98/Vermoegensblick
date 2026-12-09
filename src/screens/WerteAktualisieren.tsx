@@ -33,6 +33,7 @@ import {
   kaufwertVorschlag,
   type Lauf,
   letzterStand,
+  positionDaten,
   umbuchungsZiele,
   vorbelegen,
   zusammenfassen,
@@ -42,7 +43,8 @@ import { leseBetragCent, leseKurs, leseStueckzahl } from "../lib/rechnen/eingabe
 import { leseNennwert } from "../lib/anlegen";
 import { zeigeBetrag, zeigeDatum, zeigeZahl } from "../lib/rechnen/anzeige";
 import { Big, euroZuCent } from "../lib/rechnen/dezimal";
-import { wertAm, wertVonStand } from "../lib/rechnen/wert";
+import { wertZum } from "../lib/rechnen/veraenderung";
+import { wertVonStand } from "../lib/rechnen/wert";
 import { Erklaerung } from "../komponenten/Erklaerung";
 
 function heuteIso() {
@@ -296,7 +298,7 @@ export function WerteAktualisieren({ fertig }: { fertig: () => void }) {
 // ---------------------------------------------------------------- Bereits erledigt (nach einem Neustart)
 
 function Erledigt({ a, heute, zurueck, weiter }: { a: AnlageDaten; heute: string; zurueck: (() => void) | null; weiter: () => void }) {
-  const w = wertAm(a.typ.eingabeart, a.position.waehrung, a.staende, heute);
+  const w = wertZum(positionDaten(a), heute);
   return (
     <Paper withBorder p="lg">
       <Stack>
@@ -386,7 +388,7 @@ function Karte({ a: original, art, heute, alle, letzte, schonErledigt, zurueck, 
 
   const fremd = a.position.waehrung !== "EUR";
   const s = letzterStand(a, heute);
-  const w = wertAm(a.typ.eingabeart, a.position.waehrung, a.staende, heute);
+  const w = wertZum(positionDaten(a), heute);
   const letzterWert = w.erfasst && euroZuCent(w.euro) !== null ? zeigeBetrag(euroZuCent(w.euro)!) : null;
   const warnungAktiv = warnung !== null && warnung.fuer === JSON.stringify(e);
 

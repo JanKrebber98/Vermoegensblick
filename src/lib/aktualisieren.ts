@@ -18,8 +18,8 @@ import { Big, centZuEuro, type Dezimal, euroZuCent, nachkommastellen } from "./r
 import { type Buchung, einstandAm, kaufwertBuchung, vorgeschlagenerKaufwert } from "./rechnen/einstand";
 import { type Eingabe, leseBetragCent, leseDatum, leseDezimal, leseKurs, leseStueckzahl } from "./rechnen/eingabe";
 import { auffaelligerSprung } from "./rechnen/sprung";
-import { veraenderungImZeitraum } from "./rechnen/veraenderung";
-import { massgeblicherStand, wertAm, type Wertstand } from "./rechnen/wert";
+import { type PositionDaten, veraenderungImZeitraum, wertZum } from "./rechnen/veraenderung";
+import { massgeblicherStand, type Wertstand } from "./rechnen/wert";
 import { festgeldZinsen } from "./rechnen/zinsen";
 import { zeigeBetrag, zeigeDatum, zeigeZahl } from "./rechnen/anzeige";
 import { istWertpapier, leseNennwert } from "./anlegen";
@@ -116,6 +116,11 @@ export function alsEingabe(d: Dezimal | string): string {
 /** Betrag in Cent als Eingabetext mit zwei Stellen („1234,50“). */
 export function centAlsEingabe(cent: number): string {
   return centZuEuro(cent).toFixed(2).replace(".", ",");
+}
+
+/** Was der Rechenkern über die Anlage wissen muss; im genauen Weg zählt die Stückzahl laut Buchungen (KAN-299). */
+export function positionDaten(a: AnlageDaten): PositionDaten {
+  return { art: a.typ.eingabeart, waehrung: a.position.waehrung, staende: a.staende, buchungen: a.buchungen, genau: a.position.erfassung === "genau" };
 }
 
 export function letzterStand(a: AnlageDaten, heute: string): Wertstand | null {
@@ -447,14 +452,14 @@ export function zusammenfassen(anlagen: readonly AnlageDaten[], seit: string | n
   let ohneWert = 0;
   for (const a of anlagen) {
     const vz = a.klasse?.zaehlt_als === "schuld" ? -1 : 1;
-    const w = wertAm(a.typ.eingabeart, a.position.waehrung, a.staende, heute);
+    const w = wertZum(positionDaten(a), heute);
     if (!w.erfasst) {
       if (w.grund === "angabe_fehlt") ohneWert++;
       continue;
     }
     gesamt = gesamt.plus(w.euro.times(vz));
     if (seit !== null) {
-      const v = veraenderungImZeitraum({ art: a.typ.eingabeart, waehrung: a.position.waehrung, staende: a.staende, buchungen: a.buchungen }, seit, heute);
+      const v = veraenderungImZeitraum(positionDaten(a), seit, heute);
       if (v !== null) veraenderung = veraenderung.plus(v.times(vz));
       zufluss = zufluss.plus(netto(a.buchungen, seit, heute).times(vz));
     }

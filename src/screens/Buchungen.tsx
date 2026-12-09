@@ -10,19 +10,17 @@ import {
   eingabeAus,
   type Handelsart,
   preisJeStueck,
-  weichtAb,
-  zeigeMenge,
   zeigeStueck,
   zusammenfassen,
 } from "../lib/buchungen";
 import { useVerlauf } from "../lib/daten/aenderungen";
 import { vomAssistenten } from "../lib/daten/aktualisieren";
 import { buchungAendern, buchungAnlegen, buchungEntfernen, buchungenDerAnlage, VOM_ASSISTENTEN } from "../lib/daten/buchungen";
-import { type BuchungZeile, type Position, positionen, typen, wertstaende } from "../lib/daten/tabellen";
+import { type BuchungZeile, type Position, positionen, typen } from "../lib/daten/tabellen";
 import { zeigeBetrag, zeigeDatum, zeigeZahl } from "../lib/rechnen/anzeige";
 import { type Dezimal, euroZuCent } from "../lib/rechnen/dezimal";
 import { heuteIso } from "../lib/rechnen/eingabe";
-import { type Eingabeart, massgeblicherStand, type Wertstand } from "../lib/rechnen/wert";
+import type { Eingabeart } from "../lib/rechnen/wert";
 import { ausfuehren, type Erzeugen, Fuss, useAbschicken } from "../komponenten/Bedienung";
 import { Erklaerung } from "../komponenten/Erklaerung";
 
@@ -30,7 +28,6 @@ interface Daten {
   position: Position;
   eingabeart: Eingabeart;
   buchungen: BuchungZeile[];
-  letzterStand: Wertstand | null;
 }
 
 type Dialog = { buchung: BuchungZeile | null; art: Handelsart };
@@ -51,8 +48,7 @@ export function Buchungen({ positionId, zurueck }: { positionId: number; zurueck
       const position = await positionen.nachId(positionId);
       const typ = position && (await typen.nachId(position.typ_id));
       if (!position || !typ) throw new Error("Diese Anlage gibt es nicht mehr.");
-      const [buchungen, staende] = await Promise.all([buchungenDerAnlage(positionId), wertstaende.alle({ wo: { position_id: positionId } })]);
-      return { position, eingabeart: typ.eingabeart, buchungen, letzterStand: massgeblicherStand(staende, heuteIso()) };
+      return { position, eingabeart: typ.eingabeart, buchungen: await buchungenDerAnlage(positionId) };
     })()
       .then((d) => aktiv && setDaten(d))
       .catch((e) => aktiv && setFehler(fehlertext(e)));
@@ -120,13 +116,6 @@ export function Buchungen({ positionId, zurueck }: { positionId: number; zurueck
         </Paper>
       )}
 
-      {weichtAb(zusammen, daten.letzterStand?.stueckzahl ?? null) && daten.letzterStand && zusammen && (
-        <Alert color="yellow">
-          Laut deinen Käufen und Verkäufen hast du {zeigeMenge(art, zusammen.stueck)}. Beim letzten Aktualisieren am {zeigeDatum(daten.letzterStand.datum)} waren
-          es {zeigeMenge(art, daten.letzterStand.stueckzahl!)}. Der Wert der Anlage richtet sich bis zum nächsten „Werte aktualisieren“ nach dem letzten Stand;
-          dort ist dann {zeigeMenge(art, zusammen.stueck)} vorgeschlagen.
-        </Alert>
-      )}
 
       <Paper withBorder p="lg">
         <Group mb="md" display={bebuchbar ? undefined : "none"}>

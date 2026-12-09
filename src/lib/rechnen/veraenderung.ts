@@ -2,8 +2,8 @@
 // Ein- und Auszahlung), ist nie Gewinn oder Verlust. Prozentwerte sind in Prozent (5 = 5 %).
 // `null` heißt „nicht berechenbar“, z. B. bei Einstand 0 oder fehlenden Angaben.
 import { Big, centZuEuro, type Dezimal } from "./dezimal";
-import type { Buchung } from "./einstand";
-import { type Eingabeart, massgeblicherStand, wertVonStand, type Wertstand } from "./wert";
+import { type Buchung, einstandAm } from "./einstand";
+import { type Eingabeart, massgeblicherStand, type Wert, wertVonStand, type Wertstand } from "./wert";
 
 /** Was der Rechenkern über eine Position wissen muss. */
 export interface PositionDaten {
@@ -11,6 +11,28 @@ export interface PositionDaten {
   waehrung: string;
   staende: readonly Wertstand[];
   buchungen: readonly Buchung[];
+  /**
+   * Genauer Weg (KAN-299, Entscheidung Jan 09.12.2026): die Stückzahl kommt aus den Käufen und
+   * Verkäufen bis zum Stichtag, nur Kurs und Umrechnungskurs aus dem maßgeblichen Wertstand.
+   */
+  genau?: boolean;
+}
+
+/** Wertstand für den Stichtag: im genauen Weg mit der Stückzahl laut Buchungen (gehen sie nicht auf, die des Wertstands). */
+function standAm(p: PositionDaten, stichtag: string): Wertstand | null {
+  const s = massgeblicherStand(p.staende, stichtag);
+  if (s === null || !p.genau) return s;
+  const e = einstandAm(p.buchungen, stichtag);
+  return e.ok ? { ...s, stueckzahl: e.stueck.toString() } : s;
+}
+
+/** Wert in Euro am Stichtag, mit „Stand vom …“ (Datum des Wertstands mit dem Kurs). */
+export function wertZum(p: PositionDaten, stichtag: string): Wert {
+  const s = standAm(p, stichtag);
+  if (s === null) return { erfasst: false, grund: "kein_wertstand" };
+  const euro = wertVonStand(p.art, p.waehrung, s);
+  if (euro === null) return { erfasst: false, grund: "angabe_fehlt" };
+  return { erfasst: true, euro, datum: s.datum };
 }
 
 /** Anteil in Prozent; bei Basis ≤ 0 nicht berechenbar. */
@@ -44,6 +66,7 @@ function nettoZufluss(buchungen: readonly Buchung[], anfang: string, ende: strin
  * Buchungen bis zum End-Wertstand zählen.
  */
 export function veraenderungImZeitraum(p: PositionDaten, anfang: string, ende: string): Dezimal | null {
+  if (p.genau) return veraenderungGenau(p, anfang, ende);
   const endStand = massgeblicherStand(p.staende, ende);
   if (endStand === null) return null;
   const endwert = wertVonStand(p.art, p.waehrung, endStand);
@@ -62,6 +85,22 @@ export function veraenderungImZeitraum(p: PositionDaten, anfang: string, ende: s
 }
 
 /**
+ * Genauer Weg: Die Stückzahl stimmt an jeder Grenze (aus den Buchungen), nur der Kurs kann älter sein.
+ * Deshalb zählen genau die Buchungen zwischen den Grenzen: Ein Nachkauf erhöht den Wert um
+ * Stück × letzten Kurs und den Zufluss um den bezahlten Betrag; Gewinn ist nur der Unterschied.
+ */
+function veraenderungGenau(p: PositionDaten, anfang: string, ende: string): Dezimal | null {
+  const end = wertZum(p, ende);
+  if (!end.erfasst) return null;
+  const start = wertZum(p, anfang);
+  // Ohne Wertstand am Anfang (Position neu): Anfangswert 0, alle Buchungen bis zum Ende zählen
+  if (!start.erfasst && start.grund === "angabe_fehlt") return null;
+  const anfangswert = start.erfasst ? start.euro : Big(0);
+  const fensterAnfang = start.erfasst ? anfang : "";
+  return end.euro.minus(anfangswert).minus(nettoZufluss(p.buchungen, fensterAnfang, ende));
+}
+
+/**
  * Veränderung seit der letzten Pflege: Wert beim maßgeblichen Wertstand − Wert beim Wertstand davor,
  * ohne Käufe und Einzahlungen dazwischen (sonst sähe ein Nachkauf wie Gewinn aus).
  */
@@ -74,8 +113,14 @@ export function seitLetzterPflege(p: PositionDaten, stichtag: string): Dezimal |
   if (geordnet.length < 2) return null;
   const jetzt = geordnet[geordnet.length - 1];
   const vorher = geordnet[geordnet.length - 2];
-  const wJetzt = wertVonStand(p.art, p.waehrung, jetzt);
-  const wVorher = wertVonStand(p.art, p.waehrung, vorher);
+  // Genauer Weg: Stückzahl laut Buchungen am Tag des jeweiligen Wertstands
+  const mitStueck = (s: Wertstand): Wertstand => {
+    if (!p.genau) return s;
+    const e = einstandAm(p.buchungen, s.datum);
+    return e.ok ? { ...s, stueckzahl: e.stueck.toString() } : s;
+  };
+  const wJetzt = wertVonStand(p.art, p.waehrung, mitStueck(jetzt));
+  const wVorher = wertVonStand(p.art, p.waehrung, mitStueck(vorher));
   if (wJetzt === null || wVorher === null) return null;
   return wJetzt.minus(wVorher).minus(nettoZufluss(p.buchungen, vorher.datum, jetzt.datum));
 }
