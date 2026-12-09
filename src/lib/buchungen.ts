@@ -201,8 +201,3 @@ export function buchungText(art: Eingabeart, b: Buchung): string {
   const menge = b.stueckzahl === null ? "" : `${zeigeMenge(art, b.stueckzahl)}, `;
   return `${was} vom ${zeigeDatum(b.datum)} (${menge}${zeigeBetrag(b.betrag)})`;
 }
-
-/** Gilt laut Buchungen eine andere Stückzahl als beim letzten Aktualisieren? Dann ein Hinweis. */
-export function weichtAb(zusammen: Zusammenfassung | null, letzteStueck: string | null): boolean {
-  return zusammen !== null && letzteStueck !== null && !zusammen.stueck.eq(letzteStueck);
-}

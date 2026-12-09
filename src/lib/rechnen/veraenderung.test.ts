@@ -8,6 +8,7 @@ import {
   seitKauf,
   seitLetzterPflege,
   veraenderungImZeitraum,
+  wertZum,
 } from "./veraenderung";
 import type { Wertstand } from "./wert";
 
@@ -202,5 +203,55 @@ describe("ertraegeBis", () => {
       { datum: "2027-06-15", betrag: 5000 },
     ];
     expect(ertraegeBis(e, "2026-12-31").toString()).toBe("82.5");
+  });
+});
+
+describe("Genauer Weg: Stückzahl laut Buchungen (KAN-299)", () => {
+  // Kauf 10 Stück am 01.01., Wertstand 15.01. (Kurs 100), Nachkauf 5 Stück am 20.01. für 520 €
+  const p: PositionDaten = {
+    art: "stueck_kurs",
+    waehrung: "EUR",
+    staende: [stand("2026-01-15", "10", "100")],
+    buchungen: [b("2026-01-01", "kauf", 95000, "10"), b("2026-01-20", "kauf", 52000, "5")],
+    genau: true,
+  };
+
+  it("der Nachkauf zählt sofort zum Wert, zum Kurs des letzten Wertstands", () => {
+    const w = wertZum(p, "2026-01-31");
+    expect(w).toEqual({ erfasst: true, euro: Big(1500), datum: "2026-01-15" });
+    expect(wertZum(p, "2026-01-16")).toMatchObject({ euro: Big(1000) });
+    // ohne `genau`: Stückzahl aus dem Wertstand
+    expect(wertZum({ ...p, genau: false }, "2026-01-31")).toMatchObject({ euro: Big(1000) });
+  });
+
+  it("Veränderung im Zeitraum: ein Nachkauf ist kein Gewinn, nur der Preisunterschied zählt", () => {
+    // 1500 − 1000 − 520 = −20 (5 Stück für 104 € gekauft, bewertet mit 100 €)
+    expect(s(veraenderungImZeitraum(p, "2026-01-16", "2026-01-31"))).toBe("-20");
+    // Neuer Kurs am 31.01.: 15 × 110 = 1650 → 1650 − 1000 − 520 = 130
+    const q = { ...p, staende: [...p.staende, stand("2026-01-31", "15", "110")] };
+    expect(s(veraenderungImZeitraum(q, "2026-01-16", "2026-01-31"))).toBe("130");
+  });
+
+  it("Verkauf: der Erlös fließt ab, die Stücke fehlen sofort im Wert", () => {
+    const q = { ...p, buchungen: [...p.buchungen, b("2026-01-25", "verkauf", 30000, "3")] };
+    expect(wertZum(q, "2026-01-31")).toMatchObject({ euro: Big(1200) });
+    // 1200 − 1000 − (520 − 300) = −20
+    expect(s(veraenderungImZeitraum(q, "2026-01-16", "2026-01-31"))).toBe("-20");
+  });
+
+  it("ohne Wertstand am Anfang: Anfangswert 0, alle Buchungen bis zum Ende zählen", () => {
+    // 1500 − (950 + 520) = 30
+    expect(s(veraenderungImZeitraum(p, "2025-12-31", "2026-01-31"))).toBe("30");
+  });
+
+  it("seit letzter Pflege: Stückzahl laut Buchungen am Tag jedes Wertstands", () => {
+    const q = { ...p, staende: [...p.staende, stand("2026-02-01", "15", "110")] };
+    // 1650 − 1000 − 520 = 130
+    expect(s(seitLetzterPflege(q, "2026-02-01"))).toBe("130");
+  });
+
+  it("gehen die Buchungen nicht auf, gilt die Stückzahl des Wertstands", () => {
+    const q = { ...p, buchungen: [b("2026-01-01", "verkauf", 100, "1")] };
+    expect(wertZum(q, "2026-01-31")).toMatchObject({ euro: Big(1000) });
   });
 });
