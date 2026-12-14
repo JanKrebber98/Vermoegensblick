@@ -68,8 +68,25 @@ const betrag = (typ: TypInfo, cent: number, p: Partial<Position> = {}, konto = K
 const wertpapier = (typ: TypInfo, stueck: string, kurs: string, kaufwertCent: number, p: Partial<Position> = {}, konto = KONTEN.depot) =>
   anlage(typ, p, [{ stueckzahl: stueck, kurs }], [{ betrag: kaufwertCent }], konto);
 
-const blatt = (anlagen: AnlageDaten[], extra: { felder?: FeldInfo[]; feldWerte?: { position_id: number; feld_id: number; wert: string | null }[] } = {}) =>
-  blattBerechnen({ anlagen, klassen: KLASSEN, typen: TYPEN, felder: extra.felder ?? [], feldWerte: extra.feldWerte ?? [], heute: HEUTE });
+interface Extra {
+  felder?: FeldInfo[];
+  feldWerte?: { position_id: number; feld_id: number; wert: string | null }[];
+  ertraege?: { position_id: number; datum: string; betrag: number }[];
+  /** Standard: laufendes Jahr bis heute */
+  zeitraum?: { vortag: string; stichtag: string };
+}
+
+const blatt = (anlagen: AnlageDaten[], extra: Extra = {}) =>
+  blattBerechnen({
+    anlagen,
+    klassen: KLASSEN,
+    typen: TYPEN,
+    felder: extra.felder ?? [],
+    feldWerte: extra.feldWerte ?? [],
+    ertraege: extra.ertraege ?? [],
+    heute: HEUTE,
+    zeitraum: extra.zeitraum ?? { vortag: "2025-12-31", stichtag: HEUTE },
+  });
 
 describe("Meine Anlagen: Wertpapiere (KAN-61)", () => {
   it("Beispiel aus der Skizze: 10 Stück × 10 € → Kurs 10,50 €: Wert 105 €, +5 € bzw. +5 %", () => {
@@ -233,5 +250,58 @@ describe("Meine Anlagen: eigene Felder als Spalten (KAN-64)", () => {
       ["TER", "prozent", [[ETF.id, 1], [AKTIE.id, 2]]],
       ["TER", "text", [[AKTIE.id, 3]]],
     ]);
+  });
+});
+
+describe("Meine Anlagen: Zeitraum (KAN-57)", () => {
+  const erste = (b: ReturnType<typeof blatt>) => b.bloecke[0].tabellen[0].gruppen[0].zeilen[0];
+
+  it("Veränderung im Zeitraum ohne Nachkauf, in % von Anfangswert plus Zufluss; „seit Kauf“ bleibt", () => {
+    // 31.12.2025: 10 × 100 = 1.000 €; 15.06.2026 Nachkauf 1.000 € (einfacher Weg: Einzahlung); 30.11.2026: 20 × 110 = 2.200 €
+    const a = anlage(
+      ETF,
+      {},
+      [
+        { datum: "2025-12-31", stueckzahl: "10", kurs: "100" },
+        { datum: "2026-11-30", stueckzahl: "20", kurs: "110" },
+      ],
+      [
+        { datum: "2025-01-01", betrag: 80_000 },
+        { datum: "2026-06-15", betrag: 100_000 },
+      ],
+    );
+    const z = erste(blatt([a]));
+    expect(z.zeitraum?.cent).toBe(20_000);
+    expect(z.zeitraum?.prozent?.toString()).toBe("10");
+    expect(z.veraenderung?.cent).toBe(40_000);
+    expect(blatt([a]).gesamt.zeitraum).toMatchObject({ cent: 20_000 });
+  });
+
+  it("vergangener Zeitraum: Werte am Stichtag; später angelegte Anlagen fehlen, später beendete sind noch da", () => {
+    const etf = anlage(ETF, {}, [{ datum: "2025-06-30", stueckzahl: "10", kurs: "100" }, { datum: "2026-06-30", stueckzahl: "10", kurs: "120" }], [{ datum: "2025-06-30", betrag: 100_000 }]);
+    const neu = betrag(TAGES, 5_000, {}, KONTEN.giro);
+    neu.staende[0].datum = "2026-03-01";
+    neu.buchungen[0].datum = "2026-03-01";
+    const fest = anlage(FEST, { beendet_am: "2026-02-01" }, [{ datum: "2025-02-01", betrag: 1_000_000 }, { datum: "2026-02-01", betrag: 0 }], [{ datum: "2025-02-01", betrag: 1_000_000 }]);
+    const b = blatt([etf, neu, fest], { zeitraum: { vortag: "2024-12-31", stichtag: "2025-12-31" } });
+    expect(b.bloecke.map((x) => [x.klasse.name, x.summe.wertCent])).toEqual([
+      ["Wertpapiere", 100_000],
+      ["Festgeld", 1_000_000],
+    ]);
+    expect(b.beendet).toEqual([]);
+    expect(blatt([etf, neu, fest]).beendet).toEqual([fest]);
+  });
+
+  it("Erträge im Zeitraum je Zeile und in den Summen; Spalte nur, wenn Erträge erfasst sind", () => {
+    const etf = wertpapier(ETF, "1", "100", 10_000);
+    const e = [
+      { position_id: etf.position.id, datum: "2026-03-01", betrag: 1_500 },
+      { position_id: etf.position.id, datum: "2025-03-01", betrag: 9_999 },
+    ];
+    const b = blatt([etf], { ertraege: e });
+    expect(b.mitErtraegen).toBe(true);
+    expect(erste(b).ertraegeCent).toBe(1_500);
+    expect(b.gesamt.ertraegeCent).toBe(1_500);
+    expect(blatt([etf]).mitErtraegen).toBe(false);
   });
 });

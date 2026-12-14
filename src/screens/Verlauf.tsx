@@ -5,7 +5,8 @@ import { LineChart } from "@mantine/charts";
 import { Alert, Group, Paper, SegmentedControl, Select, Stack, Table, Text, Title } from "@mantine/core";
 import { useVerlauf } from "../lib/daten/aenderungen";
 import { kontoName } from "../lib/daten/konten";
-import { rasterLesen, rasterMerken, verlaufLaden } from "../lib/daten/verlauf";
+import { verlaufLaden } from "../lib/daten/verlauf";
+import { rasterLesen, rasterMerken } from "../lib/daten/zeitraum";
 import { fehlertext } from "../lib/db";
 import { zeigeBetrag, zeigeDatum, zeigeZahl } from "../lib/rechnen/anzeige";
 import { heuteIso } from "../lib/rechnen/eingabe";
@@ -62,8 +63,7 @@ export function Verlauf({ start, schriftPx }: Props) {
 
   const rasterWaehlen = (r: Raster) => {
     setRaster(r);
-    // Nur eine Vorliebe: scheitert das Merken, gilt die Wahl bis zum Neustart
-    rasterMerken(r).catch(() => {});
+    rasterMerken(r);
   };
 
   const auswahlListe = useMemo(() => {

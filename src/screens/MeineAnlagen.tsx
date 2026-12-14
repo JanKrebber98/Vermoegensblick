@@ -1,16 +1,17 @@
 // Reiter „Meine Anlagen“ (KAN-55): alles auf einem Blatt wie auf der Skizze, umschaltbar nach Art oder
 // nach Bank (KAN-63). Von hier aus: „Neue Anlage anlegen“ (KAN-27), „Bearbeiten“ (KAN-28) und im genauen
 // Weg „Käufe und Verkäufe“ (KAN-30), „Verlauf“ je Anlage und Konto (KAN-177). Gerechnet wird in `lib/meineAnlagen.ts`.
-import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
+import { createContext, type CSSProperties, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
 import { Accordion, Alert, Badge, Box, Button, Group, Paper, SegmentedControl, Stack, Table, Text, Title } from "@mantine/core";
 import { useVerlauf } from "../lib/daten/aenderungen";
 import { kontoName } from "../lib/daten/konten";
-import { blattLaden, type Gliederung, gliederungLesen, gliederungMerken } from "../lib/daten/meineAnlagen";
+import { type BlattDaten, blattDatenLaden, type Gliederung, gliederungLesen, gliederungMerken } from "../lib/daten/meineAnlagen";
 import { fehlertext } from "../lib/db";
 import type { Fachwort } from "../lib/fachwoerter";
 import { feldWertAnzeigen } from "../lib/feldwerte";
 import {
   type Block,
+  blattBerechnen,
   type Familie,
   type FeldSpalte,
   faelligkeitStufe,
@@ -24,6 +25,8 @@ import { zeigeBetrag, zeigeDatum, zeigeProzent, zeigeZahl } from "../lib/rechnen
 import type { Dezimal } from "../lib/rechnen/dezimal";
 import { heuteIso } from "../lib/rechnen/eingabe";
 import type { Auswahl } from "../lib/verlauf";
+import { grenzen, kurzName } from "../lib/zeitraum";
+import { useZeitraum, ZeitraumLeiste } from "../komponenten/Zeitraum";
 import { Erklaerung } from "../komponenten/Erklaerung";
 import { AnlageBearbeiten } from "./AnlageBearbeiten";
 import { Buchungen } from "./Buchungen";
@@ -49,18 +52,31 @@ interface Props {
 export function MeineAnlagen({ startNeu = false, verlaufZeigen }: Props) {
   const { stand } = useVerlauf();
   const [ansicht, setAnsicht] = useState<Ansicht>({ art: startNeu ? "neu" : "liste" });
-  const [blatt, setBlatt] = useState<MeineAnlagenBlatt | null>(null);
+  const [daten, setDaten] = useState<BlattDaten | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [gliederung, setGliederung] = useState<Gliederung | null>(null);
+  const heute = heuteIso();
+  const [periode, setPeriode] = useZeitraum(heute);
 
   useEffect(() => {
-    blattLaden(heuteIso())
-      .then((b) => {
-        setBlatt(b);
+    blattDatenLaden()
+      .then((d) => {
+        setDaten(d);
         setFehler(null);
       })
       .catch((e) => setFehler(fehlertext(e)));
   }, [stand]);
+
+  // Das Blatt am Ende des gewählten Zeitraums (KAN-57); Blättern rechnet nur neu, lädt nicht neu
+  const blatt = useMemo<MeineAnlagenBlatt | null>(
+    () => (daten && periode ? blattBerechnen({ ...daten, heute, zeitraum: grenzen(periode, heute) }) : null),
+    [daten, periode, heute],
+  );
+  const fruehestes = useMemo(
+    () => (daten ? ([...daten.anlagen.flatMap((a) => [...a.staende, ...a.buchungen].map((x) => x.datum))].sort()[0] ?? null) : null),
+    [daten],
+  );
+  const kontext: SpaltenKontext = { zeitraum: periode ? kurzName(periode) : "", mitErtraegen: blatt?.mitErtraegen ?? false };
 
   useEffect(() => {
     gliederungLesen()
@@ -91,7 +107,8 @@ export function MeineAnlagen({ startNeu = false, verlaufZeigen }: Props) {
     buchungen: (positionId) => setAnsicht({ art: "buchungen", positionId }),
     verlauf: verlaufZeigen,
   };
-  const leer = blatt !== null && blatt.konten.length === 0 && blatt.beendet.length === 0;
+  // Leer heißt: gar keine Anlage angelegt; ein früherer Zeitraum ohne Anlagen ist nicht „leer“
+  const leer = daten !== null && daten.anlagen.length === 0;
 
   return (
     <Stack gap="lg">
@@ -116,8 +133,13 @@ export function MeineAnlagen({ startNeu = false, verlaufZeigen }: Props) {
         </Group>
       </Group>
 
+      {!leer && periode && <ZeitraumLeiste periode={periode} setPeriode={setPeriode} heute={heute} fruehestes={fruehestes} />}
+
       {fehler && <Alert color="red">Deine Anlagen ließen sich nicht laden: {fehler}</Alert>}
       {leer && <Text size="lg">Du hast noch keine Anlagen angelegt.</Text>}
+      {!leer && blatt && blatt.konten.length === 0 && <Text size="lg">In diesem Zeitraum gab es noch keine Anlagen.</Text>}
+
+      <Spalten.Provider value={kontext}>
 
       {blatt && gliederung === "art" && (
         <>
@@ -174,6 +196,7 @@ export function MeineAnlagen({ startNeu = false, verlaufZeigen }: Props) {
       )}
 
       {blatt && blatt.beendet.length > 0 && <BeendetAnzeige blatt={blatt} aktionen={aktionen} />}
+      </Spalten.Provider>
     </Stack>
   );
 }
@@ -280,7 +303,7 @@ const SPALTEN: Record<Familie, SpalteDef[]> = {
     { titel: "Kurs", wort: "kurs", rechts: true, zelle: (z) => <Zahl wert={z.kurs} einheit={istAnleihe(z) ? "%" : einheit(z)} /> },
     { titel: "Einstand", wort: "einstand", rechts: true, zelle: (z) => <Betrag cent={z.einstandCent} />, summe: (s) => <Betrag cent={s.einstandCent} /> },
     { titel: "Wert", rechts: true, zelle: (z) => <Betrag cent={z.wertCent} />, summe: (s) => zeigeBetrag(s.wertCent) },
-    { titel: "Veränderung", wort: "gewinn", rechts: true, zelle: (z) => <Gewinn cent={z.veraenderung?.cent ?? null} />, summe: (s) => <Gewinn cent={s.veraenderung?.cent ?? null} /> },
+    { titel: "Seit Kauf", wort: "gewinn", rechts: true, zelle: (z) => <Gewinn cent={z.veraenderung?.cent ?? null} />, summe: (s) => <Gewinn cent={s.veraenderung?.cent ?? null} /> },
     { titel: "in %", rechts: true, zelle: (z) => <Prozent v={z.veraenderung} />, summe: (s) => <Prozent v={s.veraenderung} /> },
     SEIT_PFLEGE,
     ANTEIL,
@@ -318,6 +341,44 @@ function feldSpalte(f: FeldSpalte, i: number): SpalteDef {
   };
 }
 
+/** Was die Spalten vom gewählten Zeitraum wissen müssen (KAN-57). */
+interface SpaltenKontext {
+  /** „2026“ bzw. „Dez. 2026“ */
+  zeitraum: string;
+  /** Spalte „Erträge“ nur, wenn Erträge erfasst sind (KAN-181) */
+  mitErtraegen: boolean;
+}
+const Spalten = createContext<SpaltenKontext>({ zeitraum: "", mitErtraegen: false });
+
+/** Veränderung im Zeitraum und Erträge, vor dem Anteil; Festgeld ohne Veränderung (sein Betrag bleibt gleich). */
+function zeitraumSpalten(familie: Familie, k: SpaltenKontext): SpalteDef[] {
+  const spalten: SpalteDef[] = [];
+  if (familie !== "festgeld") {
+    spalten.push(
+      {
+        titel: `Veränderung ${k.zeitraum}`,
+        schluessel: "zeitraum",
+        wort: "veraenderung",
+        rechts: true,
+        zelle: (z) => <Gewinn cent={z.zeitraum?.cent ?? null} />,
+        summe: (s) => <Gewinn cent={s.zeitraum?.cent ?? null} />,
+      },
+      { titel: "in %", schluessel: "zeitraum-prozent", rechts: true, zelle: (z) => <Prozent v={z.zeitraum} />, summe: (s) => <Prozent v={s.zeitraum} /> },
+    );
+  }
+  if (k.mitErtraegen) {
+    spalten.push({ titel: `Erträge ${k.zeitraum}`, schluessel: "ertraege", rechts: true, zelle: (z) => zeigeBetrag(z.ertraegeCent), summe: (s) => zeigeBetrag(s.ertraegeCent) });
+  }
+  return spalten;
+}
+
+/** Spalten einer Tabelle: Bank (nur „nach Art“), die der Familie mit Zeitraum-Spalten vor dem Anteil, dann eigene Felder. */
+function spaltenFuer(tabelle: Tabelle, mitBank: boolean, k: SpaltenKontext): SpalteDef[] {
+  const grund = SPALTEN[tabelle.familie];
+  const i = grund.indexOf(ANTEIL);
+  return [...(mitBank ? [BANK] : []), ...grund.slice(0, i), ...zeitraumSpalten(tabelle.familie, k), ...grund.slice(i), ...tabelle.felder.map(feldSpalte)];
+}
+
 // ---------------------------------------------------------------- Tabellen und Blöcke
 
 /**
@@ -334,7 +395,7 @@ const FEST: CSSProperties = {
 };
 
 function TabelleAnzeige({ tabelle, aktionen, mitTypSummen, mitBank }: { tabelle: Tabelle; aktionen: Aktionen; mitTypSummen: boolean; mitBank: boolean }) {
-  const spalten = [...(mitBank ? [BANK] : []), ...SPALTEN[tabelle.familie], ...tabelle.felder.map(feldSpalte)];
+  const spalten = spaltenFuer(tabelle, mitBank, useContext(Spalten));
   const ausrichtung = (s: SpalteDef) => (s.rechts ? "right" : undefined);
   const schluessel = (s: SpalteDef) => s.schluessel ?? s.titel;
 
@@ -414,6 +475,7 @@ function SummenZeile({ titel, summe, spalten }: { titel: string; summe: Summe; s
 }
 
 function BlockAnzeige({ block, aktionen, klein = false }: { block: Block; aktionen: Aktionen; klein?: boolean }) {
+  const zeitraumName = useContext(Spalten).zeitraum;
   const gruppen = block.tabellen.reduce((n, t) => n + t.gruppen.length, 0);
   const s = block.summe;
   return (
@@ -446,6 +508,17 @@ function BlockAnzeige({ block, aktionen, klein = false }: { block: Block; aktion
         )}
         {s.anteil !== null && <>, {zeigeProzent(s.anteil)} deines Vermögens</>}
       </Text>
+      {s.zeitraum !== null && (
+        <Text fw={700}>
+          Veränderung {zeitraumName}: <Gewinn cent={s.zeitraum.cent} />
+          {s.zeitraum.prozent !== null && (
+            <>
+              {" ("}
+              <Gewinn cent={s.zeitraum.cent} prozent={s.zeitraum.prozent} />)
+            </>
+          )}
+        </Text>
+      )}
       <OhneWert anzahl={s.ohneWert} />
     </Paper>
   );
@@ -462,6 +535,7 @@ function OhneWert({ anzahl }: { anzahl: number }) {
 
 function GesamtAnzeige({ blatt }: { blatt: MeineAnlagenBlatt }) {
   const g = blatt.gesamt;
+  const k = useContext(Spalten);
   return (
     <Paper withBorder p="lg" bg="var(--mantine-color-gray-0)">
       <Title order={3} mb="xs">
@@ -480,7 +554,7 @@ function GesamtAnzeige({ blatt }: { blatt: MeineAnlagenBlatt }) {
       </Text>
       {g.veraenderung !== null && (
         <Text size="lg">
-          Veränderung: <Gewinn cent={g.veraenderung.cent} />
+          Seit Kauf: <Gewinn cent={g.veraenderung.cent} />
           {g.veraenderung.prozent !== null && (
             <>
               {" ("}
@@ -490,6 +564,19 @@ function GesamtAnzeige({ blatt }: { blatt: MeineAnlagenBlatt }) {
           <Erklaerung wort="gewinn" />
         </Text>
       )}
+      {g.zeitraum !== null && (
+        <Text size="lg">
+          Veränderung {k.zeitraum}: <Gewinn cent={g.zeitraum.cent} />
+          {g.zeitraum.prozent !== null && (
+            <>
+              {" ("}
+              <Gewinn cent={g.zeitraum.cent} prozent={g.zeitraum.prozent} />)
+            </>
+          )}{" "}
+          <Erklaerung wort="veraenderung" />
+        </Text>
+      )}
+      {k.mitErtraegen && <Text size="lg">Erträge {k.zeitraum}: {zeigeBetrag(g.ertraegeCent)}</Text>}
       {blatt.schuldenCent > 0 && (
         <>
           <Text size="lg">Schulden: {zeigeBetrag(-blatt.schuldenCent)}</Text>

@@ -85,6 +85,23 @@ export function veraenderungImZeitraum(p: PositionDaten, anfang: string, ende: s
 }
 
 /**
+ * Veränderung im Zeitraum (anfang, ende] mit ihrer Basis für die Prozentangabe (KAN-57): Basis ist
+ * der Wert am Anfang (0, wenn es noch keinen Wertstand gab) plus Käufe und Einzahlungen im Zeitraum.
+ * So zählt Geld, das erst im Zeitraum dazukam, mit, aber nie als Gewinn. `null` = nicht berechenbar.
+ */
+export function veraenderungMitBasis(p: PositionDaten, anfang: string, ende: string): { euro: Dezimal; basis: Dezimal; prozent: Dezimal | null } | null {
+  const euro = veraenderungImZeitraum(p, anfang, ende);
+  if (euro === null) return null;
+  const start = wertZum(p, anfang);
+  if (!start.erfasst && start.grund === "angabe_fehlt") return null;
+  const zufluss = p.buchungen
+    .filter((b) => b.datum > anfang && b.datum <= ende && (b.art === "kauf" || b.art === "einzahlung"))
+    .reduce((s, b) => s.plus(centZuEuro(b.betrag)), Big(0));
+  const basis = (start.erfasst ? start.euro : Big(0)).plus(zufluss);
+  return { euro, basis, prozent: prozentVon(euro, basis) };
+}
+
+/**
  * Genauer Weg: Die Stückzahl stimmt an jeder Grenze (aus den Buchungen), nur der Kurs kann älter sein.
  * Deshalb zählen genau die Buchungen zwischen den Grenzen: Ein Nachkauf erhöht den Wert um
  * Stück × letzten Kurs und den Zufluss um den bezahlten Betrag; Gewinn ist nur der Unterschied.

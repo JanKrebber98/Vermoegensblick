@@ -13,7 +13,7 @@ import { type AnlageDaten, bisherigeStueck, positionDaten } from "./aktualisiere
 import type { FeldDefinition, FeldWert, Klasse, Typ } from "./daten/tabellen";
 import { Big, centZuEuro, type Dezimal, euroZuCent } from "./rechnen/dezimal";
 import { einstandAm, kaufkurs } from "./rechnen/einstand";
-import { seitKauf, seitLetzterPflege, wertZum } from "./rechnen/veraenderung";
+import { seitKauf, seitLetzterPflege, veraenderungMitBasis, wertZum } from "./rechnen/veraenderung";
 import { type Eingabeart, massgeblicherStand } from "./rechnen/wert";
 import { festgeldZinsen, tageZwischen, zinsenProJahr } from "./rechnen/zinsen";
 
@@ -43,14 +43,20 @@ export interface Veraenderung {
 
 export interface Zeile {
   anlage: AnlageDaten;
-  /** Wert heute; `null` = nicht erfasst */
+  /** Wert am Stichtag; `null` = nicht erfasst */
   wertCent: number | null;
   /** Datum des Wertstands hinter dem Wert („Stand vom …“) */
   standVom: string | null;
   /** Einstand (was hineingesteckt wurde); `null`, wenn die Buchungen nicht aufgehen */
   einstandCent: number | null;
-  /** Wert − Einstand */
+  /** Wert − Einstand („seit Kauf“) */
   veraenderung: Veraenderung | null;
+  /** Veränderung im gewählten Zeitraum, Ein- und Auszahlungen herausgerechnet (KAN-57) */
+  zeitraum: Veraenderung | null;
+  /** Basis der Prozentangabe im Zeitraum (Anfangswert + Zuflüsse), zum Summieren */
+  zeitraumBasisCent: number | null;
+  /** Erträge (brutto) im Zeitraum */
+  ertraegeCent: number;
   seitPflegeCent: number | null;
   /** Anteil am Vermögen in Prozent; bei Schulden und Werten ≤ 0 `null` */
   anteil: Dezimal | null;
@@ -78,6 +84,9 @@ export interface Summe {
   einstandCent: number | null;
   /** Wert − Einstand über die Zeilen, bei denen beides bekannt ist */
   veraenderung: Veraenderung | null;
+  /** Veränderung im Zeitraum über die Zeilen, bei denen sie berechenbar ist */
+  zeitraum: Veraenderung | null;
+  ertraegeCent: number;
   seitPflegeCent: number | null;
   anteil: Dezimal | null;
   /** Zeilen ohne Wert (fehlen in der Summe) */
@@ -134,8 +143,10 @@ export interface MeineAnlagenBlatt {
   schuldenCent: number;
   nettoCent: number;
   konten: KontoGruppe[];
-  /** Beendete Anlagen (z. B. ausgezahltes Festgeld): nicht in den Blöcken, aber erreichbar */
+  /** Bis zum Stichtag beendete Anlagen (z. B. ausgezahltes Festgeld): nicht in den Blöcken, aber erreichbar */
   beendet: AnlageDaten[];
+  /** Spalte „Erträge“ nur, wenn überhaupt Erträge erfasst sind (KAN-181) */
+  mitErtraegen: boolean;
 }
 
 export interface BlattEingabe {
@@ -146,7 +157,12 @@ export interface BlattEingabe {
   /** Eigene Felder mit „in Tabelle zeigen“, außerhalb des Papierkorbs */
   felder: readonly FeldInfo[];
   feldWerte: readonly FeldWert[];
+  /** Alle erfassten Erträge (Cent, brutto) */
+  ertraege: readonly { position_id: number; datum: string; betrag: number }[];
+  /** Heute: für die Tage bis zur Fälligkeit */
   heute: string;
+  /** Gewählter Zeitraum (KAN-57): Werte gelten am Stichtag, Veränderung von Vortag bis Stichtag */
+  zeitraum: { vortag: string; stichtag: string };
 }
 
 const cent = (d: Dezimal | null): number | null => (d === null ? null : euroZuCent(d));
@@ -156,12 +172,21 @@ function prozentVon(teil: Dezimal, basis: Dezimal): Dezimal | null {
   return basis.lte(0) ? null : teil.div(basis).times(100);
 }
 
+interface ZeilenKontext {
+  felder: ReadonlyMap<number, string | null>;
+  ertraegeCent: number;
+  heute: string;
+  vortag: string;
+  /** Stichtag der Werte („heute“ im laufenden Zeitraum) */
+  stichtag: string;
+}
+
 /** Eine Zeile ohne Anteil (der hängt vom Gesamtvermögen ab). */
-function zeileBerechnen(a: AnlageDaten, felder: ReadonlyMap<number, string | null>, heute: string): Omit<Zeile, "anteil"> & { wert: Dezimal | null } {
+function zeileBerechnen(a: AnlageDaten, { felder, ertraegeCent, heute, vortag, stichtag }: ZeilenKontext): Omit<Zeile, "anteil"> & { wert: Dezimal | null } {
   const pd = positionDaten(a);
-  const w = wertZum(pd, heute);
+  const w = wertZum(pd, stichtag);
   const wert = w.erfasst ? w.euro : null;
-  const e = einstandAm(a.buchungen, heute);
+  const e = einstandAm(a.buchungen, stichtag);
   const einstand = e.ok ? e.einstand : null;
   const familie = FAMILIE_VON[a.typ.eingabeart];
   const p = a.position;
@@ -170,8 +195,8 @@ function zeileBerechnen(a: AnlageDaten, felder: ReadonlyMap<number, string | nul
   let kk: Dezimal | null = null;
   let kurs: Dezimal | null = null;
   if (familie === "wertpapier") {
-    const s = massgeblicherStand(a.staende, heute);
-    stueck = s === null ? null : Big(bisherigeStueck(a, heute));
+    const s = massgeblicherStand(a.staende, stichtag);
+    stueck = s === null ? null : Big(bisherigeStueck(a, stichtag));
     kurs = s?.kurs == null ? null : Big(s.kurs);
     if (stueck !== null && einstand !== null) {
       // Kaufkurs in Euro; bei Anleihen in % vom Nennwert, was nur in Euro aufgeht
@@ -184,7 +209,7 @@ function zeileBerechnen(a: AnlageDaten, felder: ReadonlyMap<number, string | nul
   let tageBisFaellig: number | null = null;
   if (familie === "festgeld") {
     if (wert !== null) {
-      const z = festgeldZinsen({ betrag: wert, zinssatz: p.zinssatz, beginn: p.beginn, faelligAm: p.faellig_am }, heute);
+      const z = festgeldZinsen({ betrag: wert, zinssatz: p.zinssatz, beginn: p.beginn, faelligAm: p.faellig_am }, stichtag);
       zinsenBisFaelligkeitCent = z === null ? null : cent(z.bisFaelligkeit);
     }
     if (p.faellig_am !== null) tageBisFaellig = tageZwischen(heute, p.faellig_am);
@@ -196,6 +221,7 @@ function zeileBerechnen(a: AnlageDaten, felder: ReadonlyMap<number, string | nul
     const v = seitKauf(wert, einstand);
     veraenderung = { cent: euroZuCent(v.euro) ?? 0, prozent: v.prozent };
   }
+  const vz = veraenderungMitBasis(pd, vortag, stichtag);
 
   return {
     anlage: a,
@@ -204,7 +230,10 @@ function zeileBerechnen(a: AnlageDaten, felder: ReadonlyMap<number, string | nul
     standVom: w.erfasst ? w.datum : null,
     einstandCent: cent(einstand),
     veraenderung,
-    seitPflegeCent: cent(seitLetzterPflege(pd, heute)),
+    zeitraum: vz === null ? null : { cent: euroZuCent(vz.euro) ?? 0, prozent: vz.prozent },
+    zeitraumBasisCent: vz === null ? null : cent(vz.basis),
+    ertraegeCent,
+    seitPflegeCent: cent(seitLetzterPflege(pd, stichtag)),
     stueck,
     kaufkurs: kk,
     kurs,
@@ -223,8 +252,12 @@ function summieren(zeilen: readonly Zeile[], vermoegen: Dezimal, schuld: boolean
   let veraenderung: Dezimal | null = null;
   let basis = Big(0);
   let seitPflege: Dezimal | null = null;
+  let zeitraum: Dezimal | null = null;
+  let zeitraumBasis = Big(0);
+  let ertraege = 0;
   let ohneWert = 0;
   for (const z of zeilen) {
+    ertraege += z.ertraegeCent;
     if (z.wertCent === null) {
       ohneWert++;
       continue;
@@ -236,12 +269,18 @@ function summieren(zeilen: readonly Zeile[], vermoegen: Dezimal, schuld: boolean
       basis = basis.plus(centZuEuro(z.einstandCent));
     }
     if (z.seitPflegeCent !== null) seitPflege = (seitPflege ?? Big(0)).plus(centZuEuro(z.seitPflegeCent));
+    if (z.zeitraum !== null && z.zeitraumBasisCent !== null) {
+      zeitraum = (zeitraum ?? Big(0)).plus(centZuEuro(z.zeitraum.cent));
+      zeitraumBasis = zeitraumBasis.plus(centZuEuro(z.zeitraumBasisCent));
+    }
   }
   return {
     anzahl: zeilen.length,
     wertCent: euroZuCent(wert) ?? 0,
     einstandCent: cent(einstand),
     veraenderung: veraenderung === null ? null : { cent: euroZuCent(veraenderung) ?? 0, prozent: prozentVon(veraenderung, basis) },
+    zeitraum: zeitraum === null ? null : { cent: euroZuCent(zeitraum) ?? 0, prozent: prozentVon(zeitraum, zeitraumBasis) },
+    ertraegeCent: ertraege,
     seitPflegeCent: cent(seitPflege),
     anteil: schuld || vermoegen.lte(0) || wert.lte(0) ? null : wert.div(vermoegen).times(100),
     ohneWert,
@@ -292,15 +331,24 @@ function bloeckeBilden(
   return bloecke;
 }
 
-export function blattBerechnen({ anlagen, klassen, typen, felder, feldWerte, heute }: BlattEingabe): MeineAnlagenBlatt {
+export function blattBerechnen({ anlagen, klassen, typen, felder, feldWerte, ertraege, heute, zeitraum }: BlattEingabe): MeineAnlagenBlatt {
+  const { vortag, stichtag } = zeitraum;
   const typNach = new Map(typen.map((t) => [t.id, t]));
   const klasseNach = new Map(klassen.map((k) => [k.id, k]));
   const sichtbar = anlagen.filter((a) => {
     const t = typNach.get(a.position.typ_id);
     return t !== undefined && klasseNach.has(t.klasse_id);
   });
-  const laufend = sichtbar.filter((a) => a.position.beendet_am === null);
-  const beendet = sichtbar.filter((a) => a.position.beendet_am !== null);
+  // Am Stichtag: schon angelegt (Wertstand oder Buchung bis dahin) und nicht beendet
+  const gab = (a: AnlageDaten) => a.staende.some((s) => s.datum <= stichtag) || a.buchungen.some((b) => b.datum <= stichtag);
+  const endeBis = (a: AnlageDaten) => a.position.beendet_am !== null && a.position.beendet_am <= stichtag;
+  const laufend = sichtbar.filter((a) => gab(a) && !endeBis(a));
+  const beendet = sichtbar.filter(endeBis);
+
+  const ertraegeJePosition = new Map<number, number>();
+  for (const e of ertraege) {
+    if (e.datum > vortag && e.datum <= stichtag) ertraegeJePosition.set(e.position_id, (ertraegeJePosition.get(e.position_id) ?? 0) + e.betrag);
+  }
 
   const werteJePosition = new Map<number, Map<number, string | null>>();
   for (const fw of feldWerte) {
@@ -310,7 +358,10 @@ export function blattBerechnen({ anlagen, klassen, typen, felder, feldWerte, heu
   }
 
   const istSchuld = (a: AnlageDaten) => klasseNach.get(typNach.get(a.position.typ_id)!.klasse_id)!.zaehlt_als === "schuld";
-  const roh = laufend.map((a) => ({ ...zeileBerechnen(a, werteJePosition.get(a.position.id) ?? new Map(), heute), schuld: istSchuld(a) }));
+  const roh = laufend.map((a) => ({
+    ...zeileBerechnen(a, { felder: werteJePosition.get(a.position.id) ?? new Map(), ertraegeCent: ertraegeJePosition.get(a.position.id) ?? 0, heute, vortag, stichtag }),
+    schuld: istSchuld(a),
+  }));
   let vermoegen = Big(0);
   let schulden = Big(0);
   for (const r of roh) {
@@ -351,6 +402,7 @@ export function blattBerechnen({ anlagen, klassen, typen, felder, feldWerte, heu
     nettoCent: euroZuCent(vermoegen.minus(schulden)) ?? 0,
     konten,
     beendet,
+    mitErtraegen: ertraege.length > 0,
   };
 }
 

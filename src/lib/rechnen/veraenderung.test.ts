@@ -8,6 +8,7 @@ import {
   seitKauf,
   seitLetzterPflege,
   veraenderungImZeitraum,
+  veraenderungMitBasis,
   wertZum,
 } from "./veraenderung";
 import type { Wertstand } from "./wert";
@@ -253,5 +254,30 @@ describe("Genauer Weg: Stückzahl laut Buchungen (KAN-299)", () => {
   it("gehen die Buchungen nicht auf, gilt die Stückzahl des Wertstands", () => {
     const q = { ...p, buchungen: [b("2026-01-01", "verkauf", 100, "1")] };
     expect(wertZum(q, "2026-01-31")).toMatchObject({ euro: Big(1000) });
+  });
+});
+
+describe("Veränderung im Zeitraum mit Basis (KAN-57)", () => {
+  const p = {
+    art: "nur_betrag" as const,
+    waehrung: "EUR",
+    staende: [
+      { datum: "2025-12-31", stueckzahl: null, kurs: null, betrag: 100_000, umrechnungskurs: null },
+      { datum: "2026-06-30", stueckzahl: null, kurs: null, betrag: 160_000, umrechnungskurs: null },
+    ],
+    buchungen: [{ datum: "2026-03-01", art: "einzahlung" as const, stueckzahl: null, betrag: 50_000 }],
+  };
+
+  it("Einzahlung zählt in die Basis, nicht als Gewinn", () => {
+    const v = veraenderungMitBasis(p, "2025-12-31", "2026-12-14");
+    expect(v?.euro.toString()).toBe("100");
+    expect(v?.basis.toString()).toBe("1500");
+    expect(v?.prozent?.toFixed(2)).toBe("6.67");
+  });
+
+  it("neue Anlage: Anfangswert 0, Basis sind die Zuflüsse", () => {
+    const v = veraenderungMitBasis({ ...p, staende: p.staende.slice(1) }, "2025-12-31", "2026-12-14");
+    expect(v?.basis.toString()).toBe("500");
+    expect(v?.euro.toString()).toBe("1100");
   });
 });
