@@ -19,9 +19,10 @@ interface Daten {
   klassen: Klasse[];
 }
 
-export function MeineAnlagen() {
+/** `startNeu`: gleich mit „Neue Anlage anlegen“ beginnen (aus der leeren Übersicht, KAN-173). */
+export function MeineAnlagen({ startNeu = false }: { startNeu?: boolean }) {
   const { stand } = useVerlauf();
-  const [ansicht, setAnsicht] = useState<Ansicht>({ art: "liste" });
+  const [ansicht, setAnsicht] = useState<Ansicht>({ art: startNeu ? "neu" : "liste" });
   const [daten, setDaten] = useState<Daten | null>(null);
 
   useEffect(() => {

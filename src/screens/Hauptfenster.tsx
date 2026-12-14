@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Alert, AppShell, Button, Group, NavLink, ScrollArea, Stack, Text, Title } from "@mantine/core";
 import { useElementSize, useIdle } from "@mantine/hooks";
 import { MeineAnlagen } from "./MeineAnlagen";
+import { Uebersicht } from "./Uebersicht";
 import { WerteAktualisieren } from "./WerteAktualisieren";
 import { EINSTELLUNGS_SEITEN, Einstellungen, type EinstellungsSeite } from "./Einstellungen";
 import { CODE_BESTAETIGT, einstellungLesen } from "../lib/einstellungen";
@@ -20,7 +21,8 @@ const REITER = [
 type ReiterId = (typeof REITER)[number]["id"];
 
 /** Was rechts angezeigt wird: einer der vier Reiter, eine Einstellungs-Unterseite oder der Werte-Assistent. */
-type Ansicht = { reiter: ReiterId } | { einstellung: EinstellungsSeite } | { aktualisieren: { zurueck: ReiterId } };
+/** `neu`: „Meine Anlagen“ gleich mit „Neue Anlage anlegen“ öffnen (Knopf in der leeren Übersicht). */
+type Ansicht = { reiter: ReiterId; neu?: boolean } | { einstellung: EinstellungsSeite } | { aktualisieren: { zurueck: ReiterId } };
 
 /**
  * Gemessene Höhe der Kopfleiste (px, +1 für die Linie unten) als rem. Mantine rechnet auch „90px“
@@ -88,6 +90,7 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
   }, []);
   useEffect(codePruefen, [codePruefen]);
 
+  const assistentOeffnen = () => setAnsicht({ aktualisieren: { zurueck: "reiter" in ansicht ? ansicht.reiter : "uebersicht" } });
   const inEinstellungen = "einstellung" in ansicht;
   const imAssistenten = "aktualisieren" in ansicht;
   const reiter = "reiter" in ansicht ? REITER.find((r) => r.id === ansicht.reiter) : undefined;
@@ -132,7 +135,7 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
                 <Button
                   size="md"
                   variant={imAssistenten ? "light" : "filled"}
-                  onClick={() => !imAssistenten && setAnsicht({ aktualisieren: { zurueck: "reiter" in ansicht ? ansicht.reiter : "uebersicht" } })}
+                  onClick={() => !imAssistenten && assistentOeffnen()}
                 >
                   Werte aktualisieren
                 </Button>
@@ -201,7 +204,9 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
           ) : "einstellung" in ansicht ? (
             <Einstellungen seite={ansicht.einstellung} codeGeaendert={codePruefen} />
           ) : ansicht.reiter === "anlagen" ? (
-            <MeineAnlagen />
+            <MeineAnlagen key={ansicht.neu ? "neu" : "liste"} startNeu={ansicht.neu === true} />
+          ) : ansicht.reiter === "uebersicht" ? (
+            <Uebersicht neueAnlage={() => setAnsicht({ reiter: "anlagen", neu: true })} aktualisieren={assistentOeffnen} />
           ) : (
             <Stack>
               <Title order={2}>
