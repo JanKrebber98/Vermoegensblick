@@ -31,3 +31,11 @@ body,
     padding: 2cm;
   }
 }
+
+/* Zeitraum-Pfeile (KAN-57): gesperrt bleibt der Pfeil lesbar (KAN-51, mind. 4,5:1). */
+.zeitraum-pfeil:disabled,
+.zeitraum-pfeil[data-disabled] {
+  color: var(--mantine-color-gray-7);
+  background-color: var(--mantine-color-gray-1);
+  border-style: dashed;
+}

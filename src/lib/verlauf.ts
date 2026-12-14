@@ -11,9 +11,10 @@ import { type AnlageDaten, positionDaten } from "./aktualisieren";
 import { Big, type Dezimal, euroZuCent } from "./rechnen/dezimal";
 import { wertZum } from "./rechnen/veraenderung";
 import { standVom } from "./rechnen/zinsen";
+import { MONATE_KURZ as MONATE, type Raster } from "./zeitraum";
 
 /** Ein Punkt je Jahr oder je Monat; gemeinsam mit KAN-57 in der Einstellung `auswertung_zeitraum`. */
-export type Raster = "jahr" | "monat";
+export type { Raster };
 
 export type Auswahl = { art: "gesamt" } | { art: "konto"; kontoId: number } | { art: "position"; positionId: number };
 
@@ -40,8 +41,6 @@ export interface Punkt extends Zeitraum {
   /** Anlagen ohne berechenbaren Wert (fehlen im Punkt) */
   ohneWert: number;
 }
-
-const MONATE = ["Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sep.", "Okt.", "Nov.", "Dez."];
 
 const zwei = (n: number) => String(n).padStart(2, "0");
 const letzterTag = (jahr: number, monat: number) => new Date(Date.UTC(jahr, monat, 0)).getUTCDate();
