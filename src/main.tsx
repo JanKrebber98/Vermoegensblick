@@ -2,6 +2,8 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { type CSSVariablesResolver, MantineProvider, createTheme } from "@mantine/core";
 import "@mantine/core/styles.css";
+// Diagramme: Mantine Charts auf Recharts (KAN-53), offline gebündelt
+import "@mantine/charts/styles.css";
 import "./app.css";
 import App from "./App";
 import { Fehlergrenze } from "./komponenten/Fehlergrenze";

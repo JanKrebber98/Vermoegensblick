@@ -11,12 +11,14 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "@mantine/core": "^9.9.0",
-    "@mantine/hooks": "^9.9.0",
+    "@mantine/charts": "^9.9.1",
+    "@mantine/core": "^9.9.1",
+    "@mantine/hooks": "^9.9.1",
     "@tauri-apps/api": "^2",
     "big.js": "^7.0.1",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "recharts": "^3.11.3"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",
