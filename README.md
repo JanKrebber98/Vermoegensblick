@@ -1,18 +1,48 @@
 # Vermögensblick
 
-Offline-Vermögensübersicht: eine einzelne `Vermögensblick.exe`, Daten in einer
+Offline-Vermögensübersicht für Windows: eine einzelne `Vermögensblick.exe`, Daten in einer
 verschlüsselten SQLite-Datei daneben. Kein Internet, kein Server, keine Installation.
+
+Gebaut für einen Nutzer, der mit Computern wenig zu tun hat: Er klickt doppelt auf das Desktop-Symbol, gibt ein
+Passwort ein und trägt einmal im Monat mit „Werte aktualisieren“ die neuen Stände von Depot,
+Festgeld und Tagesgeld ein. Die Oberfläche ist deutsch, duzt, erklärt jedes Fachwort und
+lässt Funktionen, die niemand nutzt, unsichtbar. Kurse kommen nicht aus dem Internet, sondern
+werden von Hand eingetragen.
+
+Das Projekt ist ein privates Werkzeug und öffentlich nur zum Anschauen. Es gibt keine Lizenz,
+alle Rechte sind vorbehalten. Vorgangsnummern wie `KAN-31` verweisen auf das (nicht öffentliche)
+Jira-Board.
+
+## Funktionen
+
+- **Sicherheit:** Datenbank mit SQLCipher verschlüsselt, Passwort beim Start,
+  Wiederherstellungscode zum Ausdrucken, automatische Sperre. Die App hat keine Netzwerkrechte
+  und keine Plugins außer „nur ein Fenster“.
+- **Sicherungen:** automatisch beim Start (älter als 20 Stunden), Aufbewahrung 30 Tage
+  + 12 Monate, eigene Sicherung vor jeder Datenbank-Migration.
+- **Anlagen erfassen:** Konten, Klassen, Typen und eigene Felder frei anlegbar. Startvorschläge sind nur
+  Vorschläge. Käufe und Verkäufe je Anlage entweder einfach (Stückzahl + Kaufwert) oder genau
+  (einzelne Buchungen). Rückgängig und Papierkorb für jede Änderung.
+- **Werte aktualisieren:** Assistent führt Anlage für Anlage durch die monatlichen Stände und
+  fragt bei fälligem Festgeld nach Auszahlung oder Verlängerung.
+- **Auswertung:** Übersicht mit Gesamtvermögen, Anteilen und Hinweisen (Festgeld fällig,
+  Einlagensicherung je Bank). „Meine Anlagen“ als Blatt nach Art oder Bank, wählbarer Zeitraum,
+  Jahresvergleich, Verlauf als Diagramm, Zinsrechner für Festgeld.
+- **Rebalancing:** Töpfe aus Klassen mit Zielquote (Start 60 % Wertpapiere / 40 % Fest- und
+  Tagesgeld, Toleranz ±3 Prozentpunkte), Umschichtbeträge und Rechner „Ich lege Geld an – wohin?“.
+- **Bedienung:** einstellbare Schriftgröße, Fragezeichen mit Erklärungen, Fehlerprotokoll ohne
+  Beträge und Namen.
 
 ## Stand
 
-Phase 1 (Grundgerüst):
-
-- Tauri 2 + React/TypeScript + Mantine
-- Verschlüsselte Datenbank (SQLCipher über `rusqlite`, OpenSSL eingebaut)
-- Passwort beim Start, Wiederherstellungscode zum Ausdrucken, Passwort ändern
-- Schema Version 1 mit allen Tabellen aus dem Plan, Startvorschläge für Klassen und Typen
-- Migrationen über `PRAGMA user_version`, Sicherung vor jeder Migration
-- Automatische Sicherung beim Start (älter als 20 Stunden), Aufbewahrung 30 Tage + 12 Monate
+| Phase | Inhalt | Stand |
+| --- | --- | --- |
+| 1 | Grundgerüst, verschlüsselte Datenbank, Passwort, Migrationen | fertig |
+| 2 | Anlagearten, Konten, Anlegen, Werte-Assistent, Buchungen, Rechenregeln | fertig, Test mit dem Nutzer offen |
+| 3 | Übersicht, Meine Anlagen, Verlauf, Zeitraum, Vergleich, Zinsen | fertig |
+| 4 | Rebalancing, USB-Sicherung, Wiederherstellen, Export, PDF-Bericht | Rebalancing fertig, Rest offen |
+| 5 | Feinschliff mit dem Nutzer, Hilfe in der App | offen |
+| 6 | Zusatzfunktionen | offen |
 
 ## Voraussetzungen zum Bauen (nur auf dem Entwicklerrechner)
 
@@ -110,14 +140,26 @@ offene Fenster nach vorn.
 
 ## Aufbau
 
+Tauri 2 (Rust) hinten, React/TypeScript mit Mantine und Mantine Charts vorn.
+
 | Pfad | Inhalt |
 | --- | --- |
 | `src-tauri/src/crypto.rs` | Schlüsselverwaltung (Argon2id + XChaCha20-Poly1305) |
 | `src-tauri/src/db.rs` | Öffnen, Migrationen, Sicherungen, allgemeine Abfragen |
 | `src-tauri/src/befehle.rs` | Tauri-Befehle, die die Oberfläche aufrufen kann |
+| `src-tauri/src/protokoll.rs` | Fehlerprotokoll, entfernt Zahlen, Namen und Pfade |
 | `src-tauri/migrations/` | SQL-Migrationen; nur hinten anhängen, nie ändern |
+| `src-tauri/examples/beispiel.rs` | erzeugt die Beispiel-Datenbank |
+| `src/lib/rechnen/` | Rechenkern: Wert, Einstand, Veränderung, Zinsen, Dezimalrechnung |
+| `src/lib/*.ts` | Rechnung und Prüfung je Bereich (Übersicht, Verlauf, Rebalancing, Anlegen …), mit Tests |
+| `src/lib/daten/` | Laden und Speichern; jede Änderung über `aenderungen.ts` (Rückgängig) |
 | `src/lib/db.ts` | Zugriff der Oberfläche auf die Befehle |
-| `src/screens/` | Einrichten, Anmelden, Hauptfenster, Einstellungen |
+| `src/screens/` | Fenster und Reiter (Übersicht, Meine Anlagen, Verlauf, Rebalancing, Einstellungen …) |
+| `src/komponenten/` | gemeinsame Bausteine (Bedienung, Erklärungen, Zeitraum, Fehlergrenze) |
 
-Regeln im Code: Beträge als ganze Cent (Integer), Stückzahl und Kurs als Dezimaltext.
-Kommazahlen als SQL-Parameter werden abgelehnt.
+Regeln im Code:
+
+- Beträge als ganze Cent (Integer), Stückzahl und Kurs als Dezimaltext. Kommazahlen als
+  SQL-Parameter werden abgelehnt.
+- Bestand, Einstand, Gewinn und Anteile werden immer berechnet, nie gespeichert.
+- Texte für den Nutzer auf Deutsch in Du-Form, Fachwörter nur mit Erklärung.
