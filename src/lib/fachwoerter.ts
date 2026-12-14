@@ -19,6 +19,8 @@ export const FACHWOERTER = {
     "Rebalancing heißt: Wenn ein Topf zu groß oder zu klein geworden ist, zeigt das Programm, wie viel du umschichten könntest, damit die Aufteilung wieder stimmt.",
   zielquote: "Die Zielquote ist der Anteil, den ein Topf an deinem Vermögen haben soll, z. B. 60 %.",
   toleranz: "Die Toleranz ist der Spielraum: Erst wenn ein Topf mehr als so viele Prozentpunkte vom Ziel abweicht, gibt es einen Hinweis.",
+  umschichten:
+    "Umschichten heißt: Geld aus einem Topf herausnehmen und in einen anderen legen. Der Betrag zeigt, wie viel dazu (+) oder heraus (−) müsste, damit der Topf genau sein Ziel erreicht.",
   topf: "Ein Topf fasst mehrere Klassen zusammen, z. B. alle Wertpapiere, damit du die grobe Aufteilung siehst.",
   klasse: "Eine Klasse ist eine Gruppe von Anlagen, z. B. Wertpapiere oder Festgeld; jede hat ihre eigene Farbe.",
   typ: "Ein Typ ist die genauere Art einer Anlage innerhalb einer Klasse, z. B. ETF oder Aktie bei den Wertpapieren.",
