@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Alert, AppShell, Button, Group, NavLink, ScrollArea, Stack, Text, Title } from "@mantine/core";
-import { useIdle } from "@mantine/hooks";
+import { useElementSize, useIdle } from "@mantine/hooks";
 import { MeineAnlagen } from "./MeineAnlagen";
 import { WerteAktualisieren } from "./WerteAktualisieren";
 import { EINSTELLUNGS_SEITEN, Einstellungen, type EinstellungsSeite } from "./Einstellungen";
@@ -22,6 +22,15 @@ type ReiterId = (typeof REITER)[number]["id"];
 /** Was rechts angezeigt wird: einer der vier Reiter, eine Einstellungs-Unterseite oder der Werte-Assistent. */
 type Ansicht = { reiter: ReiterId } | { einstellung: EinstellungsSeite } | { aktualisieren: { zurueck: ReiterId } };
 
+/**
+ * Gemessene Höhe der Kopfleiste (px, +1 für die Linie unten) als rem. Mantine rechnet auch „90px“
+ * mit 16 px je rem um, das würde bei größerer Grundschrift doppelt wachsen (KAN-310).
+ */
+function kopfHoehe(px: number): string {
+  const grund = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  return `${(Math.ceil(px) + 1) / grund}rem`;
+}
+
 /** Nach so vielen Minuten ohne Maus oder Tastatur sperrt sich das Programm selbst. */
 const AUTO_SPERRE_MINUTEN = 15;
 
@@ -34,6 +43,7 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
   const [codeFehlt, setCodeFehlt] = useState(false);
   const [meldung, setMeldung] = useState<{ farbe: string; text: string } | null>(null);
   const { letzte, stand, ereignis } = useVerlauf();
+  const kopf = useElementSize();
   // Kurze Bestätigung ohne Dialog (KAN-49): nach jedem Speichern 2,5 s „✓ Gespeichert“.
   const [bestaetigt, setBestaetigt] = useState(false);
   useEffect(() => {
@@ -83,55 +93,60 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
   const reiter = "reiter" in ansicht ? REITER.find((r) => r.id === ansicht.reiter) : undefined;
 
   return (
-    <AppShell header={{ height: 80 }} navbar={{ width: 260, breakpoint: 0 }} padding="lg">
+    <AppShell header={{ height: kopf.height ? kopfHoehe(kopf.height) : 80 }} navbar={{ width: 260, breakpoint: 0 }} padding="lg">
       <AppShell.Header px="lg">
-        <Group h="100%" justify="space-between">
-          <Title order={3}>Vermögensblick</Title>
-          <Group align="flex-start" pt={8}>
-            <Stack gap={0} align="center" maw={220}>
-              <Button size="md" variant="default" disabled={!letzte} onClick={zuruecknehmen}>
-                Rückgängig
-              </Button>
-              {bestaetigt ? (
-                <Text size="xs" c="teal.9" fw={700} role="status">
-                  ✓ Gespeichert
-                </Text>
-              ) : (
-                <Text size="xs" c="dimmed" truncate="end" maw={220}>
-                  {letzte ?? "nichts zum Zurücknehmen"}
-                </Text>
-              )}
-            </Stack>
-            <Stack gap={0} align="center">
-              <Group gap={4}>
-                <Button size="md" variant="default" disabled={!schrift.kannKleiner} onClick={schrift.kleiner} aria-label="Schrift kleiner">
-                  A−
+        {/* Die Kopfleiste ist so hoch wie ihr Inhalt (KAN-310): Bei großer Schrift brechen Titel und Knöpfe
+            um, statt unter die Seitenleiste zu rutschen. +1 px für die Linie unten. Die Höhe des Messrahmens
+            folgt nur dem Inhalt, sonst würde er mit der Kopfleiste gestreckt und sie wüchse immer weiter. */}
+        <div ref={kopf.ref} style={{ height: "fit-content" }}>
+          <Group justify="space-between" py="xs">
+            <Title order={3}>Vermögensblick</Title>
+            <Group align="flex-start">
+              <Stack gap={0} align="center" maw={220}>
+                <Button size="md" variant="default" disabled={!letzte} onClick={zuruecknehmen}>
+                  Rückgängig
                 </Button>
-                <Button size="md" variant="default" disabled={!schrift.kannGroesser} onClick={schrift.groesser} aria-label="Schrift größer">
-                  A+
+                {bestaetigt ? (
+                  <Text size="xs" c="teal.9" fw={700} role="status">
+                    ✓ Gespeichert
+                  </Text>
+                ) : (
+                  <Text size="xs" c="dimmed" truncate="end" maw={220}>
+                    {letzte ?? "nichts zum Zurücknehmen"}
+                  </Text>
+                )}
+              </Stack>
+              <Stack gap={0} align="center">
+                <Group gap={4}>
+                  <Button size="md" variant="default" disabled={!schrift.kannKleiner} onClick={schrift.kleiner} aria-label="Schrift kleiner">
+                    A−
+                  </Button>
+                  <Button size="md" variant="default" disabled={!schrift.kannGroesser} onClick={schrift.groesser} aria-label="Schrift größer">
+                    A+
+                  </Button>
+                </Group>
+                <Text size="xs" c="dimmed">Schrift</Text>
+              </Stack>
+              {/* Hinweise stehen sichtbar daneben, nicht nur als Tooltip (nichts Verstecktes). */}
+              <Stack gap={0} align="center">
+                <Button
+                  size="md"
+                  variant={imAssistenten ? "light" : "filled"}
+                  onClick={() => !imAssistenten && setAnsicht({ aktualisieren: { zurueck: "reiter" in ansicht ? ansicht.reiter : "uebersicht" } })}
+                >
+                  Werte aktualisieren
                 </Button>
-              </Group>
-              <Text size="xs" c="dimmed">Schrift</Text>
-            </Stack>
-            {/* Hinweise stehen sichtbar daneben, nicht nur als Tooltip (nichts Verstecktes). */}
-            <Stack gap={0} align="center">
-              <Button
-                size="md"
-                variant={imAssistenten ? "light" : "filled"}
-                onClick={() => !imAssistenten && setAnsicht({ aktualisieren: { zurueck: "reiter" in ansicht ? ansicht.reiter : "uebersicht" } })}
-              >
-                Werte aktualisieren
-              </Button>
-              <Text size="xs" c="dimmed">einmal im Monat</Text>
-            </Stack>
-            <Stack gap={0} align="center">
-              <Button size="md" variant="default" onClick={sperren}>
-                Sperren
-              </Button>
-              <Text size="xs" c="dimmed">sonst nach {AUTO_SPERRE_MINUTEN} Min. von selbst</Text>
-            </Stack>
+                <Text size="xs" c="dimmed">einmal im Monat</Text>
+              </Stack>
+              <Stack gap={0} align="center">
+                <Button size="md" variant="default" onClick={sperren}>
+                  Sperren
+                </Button>
+                <Text size="xs" c="dimmed">sonst nach {AUTO_SPERRE_MINUTEN} Min. von selbst</Text>
+              </Stack>
+            </Group>
           </Group>
-        </Group>
+        </div>
       </AppShell.Header>
 
       <AppShell.Navbar p="md">
