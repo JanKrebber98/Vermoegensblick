@@ -218,7 +218,7 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
           ) : ansicht.reiter === "uebersicht" ? (
             <Uebersicht neueAnlage={() => setAnsicht({ reiter: "anlagen", neu: true })} aktualisieren={assistentOeffnen} />
           ) : (
-            <Rebalancing />
+            <Rebalancing einstellen={() => setAnsicht({ einstellung: "zielquoten" })} />
           )}
         </Stack>
       </AppShell.Main>

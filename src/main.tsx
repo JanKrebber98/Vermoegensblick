@@ -32,6 +32,8 @@ const kontrast: CSSVariablesResolver = (t) => ({
     "--mantine-color-dimmed": t.colors.gray[7],
     "--mantine-color-yellow-light-color": t.colors.gray[9],
     "--mantine-color-orange-light-color": t.colors.gray[9],
+    // Grüne Hinweise („Deine Aufteilung passt“): teal 9 hat auf teal-hell nur 4,3:1 (KAN-66)
+    "--mantine-color-teal-light-color": t.colors.gray[9],
   },
   dark: {},
 });
