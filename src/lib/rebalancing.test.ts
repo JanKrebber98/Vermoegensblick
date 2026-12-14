@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AnlageDaten } from "./aktualisieren";
 import type { Klasse, Position, Topf } from "./daten/tabellen";
 import { Big } from "./rechnen/dezimal";
-import { nachQuotenVerteilen, type RebalancingAnlage, rebalancingBerechnen } from "./rebalancing";
+import { nachQuotenVerteilen, neuesGeldVerteilen, type RebalancingAnlage, rebalancingBerechnen } from "./rebalancing";
 
 const HEUTE = "2026-12-14";
 
@@ -119,5 +119,55 @@ describe("Rebalancing: Ist und Ziel je Topf (KAN-65, KAN-191)", () => {
     const t = nachQuotenVerteilen(1_000_001, [Big(60), Big(40)]);
     expect(t.reduce((s, c) => s + c, 0)).toBe(1_000_001);
     expect(t).toEqual([600_001, 400_000]);
+  });
+});
+
+describe("Rechner „Ich lege X € an, wohin?“ (KAN-67, KAN-198)", () => {
+  const z = (ist: number, ziel: string) => ({ istCent: Math.round(ist * 100), zielProzent: Big(ziel) });
+  const euro = (c: number[] | null) => c && c.map((x) => x / 100);
+
+  it("Beispiel aus dem Plan: 5.000 € gehen ganz in Fest- und Tagesgeld", () => {
+    expect(euro(neuesGeldVerteilen([z(134_000, "60"), z(66_000, "40")], 500_000))).toEqual([0, 5_000]);
+  });
+
+  it("stimmt die Aufteilung schon, geht das Geld nach Zielquote", () => {
+    expect(euro(neuesGeldVerteilen([z(60_000, "60"), z(40_000, "40")], 100_000))).toEqual([600, 400]);
+  });
+
+  it("reicht das Geld für alle Lücken, ist danach alles genau am Ziel", () => {
+    // nachher 120.000: Ziel 72.000 / 48.000 → 12.000 / 8.000
+    expect(euro(neuesGeldVerteilen([z(60_000, "60"), z(40_000, "40")], 2_000_000))).toEqual([12_000, 8_000]);
+    // ein Topf drüber: nachher 210.000 → Ziel WP 126.000 < 134.000, FT 84.000 − 66.000 = 18.000 > 10.000
+    expect(euro(neuesGeldVerteilen([z(134_000, "60"), z(66_000, "40")], 1_000_000))).toEqual([0, 10_000]);
+  });
+
+  it("verteilt im Verhältnis zu dem, was fehlt", () => {
+    // nachher 101.000: A Ziel 50.500 − 40.000 = 10.500, B 30.300 − 30.000 = 300, C 20.200 − 30.000 < 0
+    const t = neuesGeldVerteilen([z(40_000, "50"), z(30_000, "30"), z(30_000, "20")], 100_000)!;
+    expect(t.reduce((s, c) => s + c, 0)).toBe(100_000);
+    expect(t[2]).toBe(0);
+    expect(t[0]).toBeGreaterThan(t[1]);
+    expect(euro(t)).toEqual([972.22, 27.78, 0]);
+  });
+
+  it("Summe auf den Cent, auch bei krummen Beträgen und drei Töpfen", () => {
+    for (const betrag of [1, 2, 99, 333, 1_000_001]) {
+      const t = neuesGeldVerteilen([z(10, "33.33"), z(10, "33.33"), z(10, "33.34")], betrag)!;
+      expect(t.reduce((s, c) => s + c, 0)).toBe(betrag);
+      expect(t.every((c) => c >= 0)).toBe(true);
+    }
+  });
+
+  it("ohne Vermögen nach Zielquote; ohne Zielquoten kein Vorschlag; 0 € ergibt 0", () => {
+    expect(euro(neuesGeldVerteilen([z(0, "60"), z(0, "40")], 100_000))).toEqual([600, 400]);
+    expect(neuesGeldVerteilen([z(1_000, "0"), z(0, "0")], 100_000)).toBeNull();
+    expect(neuesGeldVerteilen([z(1_000, "60"), z(0, "40")], 0)).toEqual([0, 0]);
+  });
+
+  it("Zielquoten unter 100 %: erst die Lücken, der Rest nach Zielquote", () => {
+    // nachher 2.000: Ziel A 1.200 − 1.000 = 200, B 600 − 0 = 600 → 800, Rest 200 im Verhältnis 60:30
+    const t = neuesGeldVerteilen([z(1_000, "60"), z(0, "30")], 100_000)!;
+    expect(t.reduce((s, c) => s + c, 0)).toBe(100_000);
+    expect(euro(t)).toEqual([333.33, 666.67]);
   });
 });

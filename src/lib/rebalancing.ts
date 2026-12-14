@@ -119,3 +119,46 @@ export function rebalancingBerechnen(anlagen: readonly RebalancingAnlage[], toep
     ohneWert,
   };
 }
+
+/** Exakte Anteile → ganze Cent mit genau `summe` zusammen (größte Reste, bei Gleichstand der vordere). */
+function aufCentVerteilen(exakt: readonly Dezimal[], summe: number): number[] {
+  const teile = exakt.map((x) => x.round(0, Big.roundDown));
+  let rest = summe - teile.reduce((s, x) => s + Number(x.toFixed(0)), 0);
+  const reihenfolge = exakt.map((x, i) => ({ i, rest: x.minus(teile[i]) })).sort((a, b) => b.rest.cmp(a.rest) || a.i - b.i);
+  for (let k = 0; rest > 0 && reihenfolge.length; k = (k + 1) % reihenfolge.length, rest--) {
+    teile[reihenfolge[k].i] = teile[reihenfolge[k].i].plus(1);
+  }
+  return teile.map((t) => Number(t.toFixed(0)));
+}
+
+/**
+ * Rechner „Ich lege X € an, wohin?“ (KAN-67): verteilt neues Geld auf die Töpfe, so dass sie näher
+ * ans Ziel rücken, ohne dass etwas verkauft werden muss. Ziel ist der Anteil am Vermögen nach der
+ * Anlage. Zuerst bekommen die Töpfe Geld, die darunter liegen, im Verhältnis zu dem, was ihnen fehlt;
+ * bleibt danach etwas übrig, geht es nach Zielquote. Die Beträge ergeben zusammen genau `betragCent`.
+ * `null`: Es gibt keine Zielquote über 0 und keinem Topf fehlt etwas, also kein Anhaltspunkt.
+ */
+export function neuesGeldVerteilen(zeilen: readonly Pick<TopfZeile, "istCent" | "zielProzent">[], betragCent: number): number[] | null {
+  if (betragCent <= 0) return zeilen.map(() => 0);
+  const nachher = Big(zeilen.reduce((s, z) => s + z.istCent, 0) + betragCent);
+  const fehlt = zeilen.map((z) => {
+    const f = nachher.times(z.zielProzent).div(100).minus(z.istCent);
+    return f.gt(0) ? f : Big(0);
+  });
+  const summeFehlt = fehlt.reduce((s, f) => s.plus(f), Big(0));
+  const betrag = Big(betragCent);
+  if (summeFehlt.gte(betrag)) {
+    return aufCentVerteilen(
+      fehlt.map((f) => f.times(betrag).div(summeFehlt)),
+      betragCent,
+    );
+  }
+  // Alle Lücken lassen sich schließen; der Rest nach Zielquote (nur wenn die Quoten nicht 100 % ergeben)
+  const summeQuoten = zeilen.reduce((s, z) => s.plus(z.zielProzent), Big(0));
+  if (summeQuoten.lte(0)) return summeFehlt.gt(0) ? aufCentVerteilen(fehlt, betragCent) : null;
+  const rest = betrag.minus(summeFehlt);
+  return aufCentVerteilen(
+    zeilen.map((z, i) => fehlt[i].plus(rest.times(z.zielProzent).div(summeQuoten))),
+    betragCent,
+  );
+}

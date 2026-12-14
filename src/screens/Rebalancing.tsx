@@ -1,13 +1,15 @@
 // Reiter „Rebalancing“ (KAN-65): Ist und Ziel je Topf, Umschichtbetrag in Euro.
+// Rechner „Ich lege X € an, wohin?“ (KAN-67).
 // Nur Beträge je Topf, keine Kauf- oder Verkaufsempfehlung für einzelne Papiere (Plan).
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Badge, Button, Group, Paper, Stack, Text, Title } from "@mantine/core";
+import { Alert, Badge, Button, Group, Paper, Stack, Text, TextInput, Title } from "@mantine/core";
 import { useVerlauf } from "../lib/daten/aenderungen";
 import { rebalancingLaden } from "../lib/daten/rebalancing";
 import { fehlertext } from "../lib/db";
-import { rebalancingBerechnen, type TopfZeile } from "../lib/rebalancing";
+import { neuesGeldVerteilen, type Rebalancing as RebalancingDaten, rebalancingBerechnen, type TopfZeile } from "../lib/rebalancing";
 import { zeigeBetrag, zeigeProzent, zeigeZahl } from "../lib/rechnen/anzeige";
-import { heuteIso } from "../lib/rechnen/eingabe";
+import { Big } from "../lib/rechnen/dezimal";
+import { heuteIso, leseBetragCent } from "../lib/rechnen/eingabe";
 import { zeigeQuote } from "../lib/zielquoten";
 import { Erklaerung } from "../komponenten/Erklaerung";
 
@@ -100,6 +102,8 @@ export function Rebalancing({ einstellen }: { einstellen: () => void }) {
         Alle Töpfe zusammen: <b>{zeigeBetrag(r.gesamtCent)}</b>
       </Text>
 
+      <NeuesGeld r={r} />
+
       <Group>
         <Button variant="default" size="md" onClick={einstellen}>
           Zielquoten und Töpfe ändern
@@ -185,6 +189,61 @@ function Wert({ titel, betrag, zusatz }: { titel: React.ReactNode; betrag: strin
         )}
       </Text>
     </div>
+  );
+}
+
+/** Rechner „Ich lege X € an, wohin?“ (KAN-67): verteilt neues Geld, ohne dass etwas verkauft werden muss. */
+function NeuesGeld({ r }: { r: RebalancingDaten }) {
+  const [eingabe, setEingabe] = useState("");
+  const gelesen = eingabe.trim() === "" ? null : leseBetragCent(eingabe);
+  const fehler = gelesen && !gelesen.ok ? gelesen.fehler : gelesen?.ok && gelesen.wert <= 0 ? "Bitte gib einen Betrag über 0 € ein." : null;
+  const betrag = gelesen?.ok && gelesen.wert > 0 ? gelesen.wert : null;
+  const teile = betrag === null ? null : neuesGeldVerteilen(r.zeilen, betrag);
+  const nachher = betrag === null ? 0 : r.gesamtCent + betrag;
+
+  return (
+    <Paper withBorder p="lg">
+      <Stack gap="md">
+        <Title order={3}>Ich lege Geld an – wohin?</Title>
+        <Text>
+          Gib ein, wie viel du neu anlegen möchtest. Das Programm verteilt es so auf die Töpfe, dass deine Aufteilung näher ans Ziel rückt, ohne
+          dass du etwas verkaufen musst.
+        </Text>
+        <TextInput
+          size="md"
+          maw="20rem"
+          label="Neues Geld"
+          placeholder="z. B. 5.000"
+          inputMode="decimal"
+          rightSection="€"
+          value={eingabe}
+          error={fehler}
+          onChange={(e) => setEingabe(e.currentTarget.value)}
+        />
+        {betrag !== null && teile === null && (
+          <Text>Dafür braucht mindestens ein Topf eine Zielquote über 0 %.</Text>
+        )}
+        {betrag !== null && teile !== null && (
+          <Stack gap="xs" aria-live="polite">
+            <Text fw={700}>So könntest du {zeigeBetrag(betrag)} verteilen:</Text>
+            {r.zeilen.map((z, i) => {
+              const danach = nachher > 0 ? Big(z.istCent + teile[i]).div(nachher).times(100) : null;
+              return (
+                <Text key={z.topf.id} size="lg">
+                  • „{z.topf.name}“: <b style={{ whiteSpace: "nowrap" }}>{zeigeBetrag(teile[i])}</b>
+                  {danach !== null && (
+                    <Text span c="dimmed">
+                      {" "}
+                      (danach {zeigeProzent(danach)}, Ziel {zeigeQuote(z.zielProzent)})
+                    </Text>
+                  )}
+                </Text>
+              );
+            })}
+          </Stack>
+        )}
+      </Stack>
+    </Paper>
   );
 }
 
