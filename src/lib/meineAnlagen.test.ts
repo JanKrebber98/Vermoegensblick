@@ -147,6 +147,52 @@ describe("Meine Anlagen: Festgeld, Tagesgeld, Gesamt (KAN-62)", () => {
     expect(faelligkeitStufe(z.tageBisFaellig)).toBe("bald");
   });
 
+  describe("Zinsrechner (KAN-60)", () => {
+    // 10.000 € zu 3 % seit 01.01.2026, angelegt am selben Tag
+    const fest = (p: Partial<Position> = {}) =>
+      anlage(FEST, { zinssatz: "3", beginn: "2026-01-01", faellig_am: "2027-01-01", ...p }, [{ datum: "2026-01-01", betrag: 1_000_000 }], [{ datum: "2026-01-01", betrag: 1_000_000 }]);
+    const zeile = (b: ReturnType<typeof blatt>) => b.bloecke[0].tabellen[0].gruppen[0].zeilen[0];
+
+    it("Festgeld: aufgelaufene Zinsen bis heute (Betrag × Zinssatz × Tage ÷ 365) und Endbetrag", () => {
+      const z = zeile(blatt([fest()]));
+      // 347 Tage: 10.000 × 3 % × 347 ÷ 365 = 285,21 €
+      expect(z.zinsenBisherCent).toBe(28_521);
+      expect(z.zinsenBisFaelligkeitCent).toBe(30_000);
+      expect(z.endbetragCent).toBe(1_030_000);
+    });
+
+    it("in einem früheren Zeitraum: Zinsen bis zu dessen Stichtag", () => {
+      const z = zeile(blatt([fest()], { zeitraum: { vortag: "2026-05-31", stichtag: "2026-06-30" } }));
+      // 180 Tage: 147,95 €
+      expect(z.zinsenBisherCent).toBe(14_795);
+      expect(z.endbetragCent).toBe(1_030_000);
+    });
+
+    it("nach der Fälligkeit wachsen die Zinsen nicht weiter", () => {
+      const z = zeile(blatt([fest({ faellig_am: "2026-07-01" })]));
+      // 181 Tage bis zur Fälligkeit: 148,77 €
+      expect(z.zinsenBisherCent).toBe(14_877);
+      expect(z.zinsenBisherCent).toBe(z.zinsenBisFaelligkeitCent);
+      expect(z.endbetragCent).toBe(1_014_877);
+    });
+
+    it("ohne Zinssatz: nicht erfasst (Fest- und Tagesgeld)", () => {
+      const f = zeile(blatt([fest({ zinssatz: null })]));
+      expect([f.zinsenBisherCent, f.zinsenBisFaelligkeitCent, f.endbetragCent]).toEqual([null, null, null]);
+      expect(zeile(blatt([betrag(TAGES, 2_000_000)])).zinsenProJahrCent).toBeNull();
+    });
+
+    it("Summen über die bekannten Zinsen; ganz ohne: nicht erfasst", () => {
+      const s = blatt([fest(), fest({ zinssatz: "2" }), fest({ zinssatz: null })]).bloecke[0].summe;
+      expect(s.zinsenBisFaelligkeitCent).toBe(30_000 + 20_000);
+      expect(s.endbetragCent).toBe(1_030_000 + 1_020_000);
+      expect(s.zinsenBisherCent).toBe(28_521 + 19_014);
+      const t = blatt([betrag(TAGES, 2_000_000, { zinssatz: "2.5" }), betrag(TAGES, 1_000_000, { zinssatz: "1" })]).bloecke[0].summe;
+      expect(t.zinsenProJahrCent).toBe(50_000 + 10_000);
+      expect(blatt([fest({ zinssatz: null })]).bloecke[0].summe.zinsenBisherCent).toBeNull();
+    });
+  });
+
   it("Fälligkeit farbig: ab 30 Tagen vorher „bald“, ab dem Tag selbst „fällig“ (KAN-186)", () => {
     expect(faelligkeitStufe(31)).toBeNull();
     expect(faelligkeitStufe(30)).toBe("bald");

@@ -69,7 +69,13 @@ export interface Zeile {
   kurs: Dezimal | null;
   // Fest- und Tagesgeld
   zinssatz: string | null;
+  /** Festgeld: Zinsen von Beginn bis zur Fälligkeit (KAN-60) */
   zinsenBisFaelligkeitCent: number | null;
+  /** Festgeld: aufgelaufene Zinsen bis zum Stichtag, höchstens bis zur Fälligkeit (KAN-188) */
+  zinsenBisherCent: number | null;
+  /** Festgeld: Endbetrag = Betrag + Zinsen bis Fälligkeit (KAN-188) */
+  endbetragCent: number | null;
+  /** Tagesgeld: Betrag × Zinssatz (KAN-189) */
   zinsenProJahrCent: number | null;
   /** Tage bis zur Fälligkeit (≤ 0: fällig); nur bei Festgeld mit Fälligkeit */
   tageBisFaellig: number | null;
@@ -88,6 +94,12 @@ export interface Summe {
   zeitraum: Veraenderung | null;
   ertraegeCent: number;
   seitPflegeCent: number | null;
+  /** Zinsen (KAN-60), summiert über die Zeilen, bei denen sie bekannt sind; ohne solche 
+ull */
+  zinsenBisFaelligkeitCent: number | null;
+  zinsenBisherCent: number | null;
+  endbetragCent: number | null;
+  zinsenProJahrCent: number | null;
   anteil: Dezimal | null;
   /** Zeilen ohne Wert (fehlen in der Summe) */
   ohneWert: number;
@@ -208,11 +220,15 @@ function zeileBerechnen(a: AnlageDaten, { felder, ertraegeCent, heute, vortag, s
   }
 
   let zinsenBisFaelligkeitCent: number | null = null;
+  let zinsenBisherCent: number | null = null;
+  let endbetragCent: number | null = null;
   let tageBisFaellig: number | null = null;
   if (familie === "festgeld") {
     if (wert !== null) {
       const z = festgeldZinsen({ betrag: wert, zinssatz: p.zinssatz, beginn: p.beginn, faelligAm: p.faellig_am }, stichtag);
       zinsenBisFaelligkeitCent = z === null ? null : cent(z.bisFaelligkeit);
+      zinsenBisherCent = z === null ? null : cent(z.bisHeute);
+      endbetragCent = z === null ? null : cent(wert.plus(z.bisFaelligkeit));
     }
     if (p.faellig_am !== null) tageBisFaellig = tageZwischen(heute, p.faellig_am);
   }
@@ -241,10 +257,19 @@ function zeileBerechnen(a: AnlageDaten, { felder, ertraegeCent, heute, vortag, s
     kurs,
     zinssatz: p.zinssatz,
     zinsenBisFaelligkeitCent,
+    zinsenBisherCent,
+    endbetragCent,
     zinsenProJahrCent,
     tageBisFaellig,
     felder,
   };
+}
+
+/** Summe der bekannten Cent-Beträge; sind alle unbekannt: 
+ull. */
+function summeBekannt(zeilen: readonly Zeile[], wert: (z: Zeile) => number | null): number | null {
+  const bekannt = zeilen.map(wert).filter((c): c is number => c !== null);
+  return bekannt.length === 0 ? null : bekannt.reduce((s, c) => s + c, 0);
 }
 
 /** Summe über Zeilen; Veränderung in % bezogen auf den Einstand der Zeilen, die beitragen. */
@@ -284,6 +309,10 @@ function summieren(zeilen: readonly Zeile[], vermoegen: Dezimal, schuld: boolean
     zeitraum: zeitraum === null ? null : { cent: euroZuCent(zeitraum) ?? 0, prozent: prozentVon(zeitraum, zeitraumBasis) },
     ertraegeCent: ertraege,
     seitPflegeCent: cent(seitPflege),
+    zinsenBisFaelligkeitCent: summeBekannt(zeilen, (z) => z.zinsenBisFaelligkeitCent),
+    zinsenBisherCent: summeBekannt(zeilen, (z) => z.zinsenBisherCent),
+    endbetragCent: summeBekannt(zeilen, (z) => z.endbetragCent),
+    zinsenProJahrCent: summeBekannt(zeilen, (z) => z.zinsenProJahrCent),
     anteil: schuld || vermoegen.lte(0) || wert.lte(0) ? null : wert.div(vermoegen).times(100),
     ohneWert,
   };
