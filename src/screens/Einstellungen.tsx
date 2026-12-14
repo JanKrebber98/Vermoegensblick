@@ -6,6 +6,7 @@ import { CodeAnzeige } from "./CodeAnzeige";
 import { Papierkorb } from "./Papierkorb";
 import { Anlagearten } from "./Anlagearten";
 import { Konten } from "./Konten";
+import { Zielquoten } from "./Zielquoten";
 
 function Sicherungen() {
   const [liste, setListe] = useState<Sicherung[]>([]);
@@ -144,6 +145,7 @@ function CodeErneuern({ fertig }: { fertig: () => void }) {
 export const EINSTELLUNGS_SEITEN = [
   { id: "konten", name: "Konten und Depots" },
   { id: "anlagearten", name: "Anlagearten" },
+  { id: "zielquoten", name: "Zielquoten und Töpfe" },
   { id: "sicherung", name: "Sicherung" },
   { id: "passwort", name: "Passwort und Code" },
   { id: "papierkorb", name: "Papierkorb" },
@@ -157,6 +159,7 @@ export function Einstellungen({ seite, codeGeaendert }: { seite: EinstellungsSei
       <Title order={2}>Einstellungen › {name}</Title>
       {seite === "konten" && <Konten />}
       {seite === "anlagearten" && <Anlagearten />}
+      {seite === "zielquoten" && <Zielquoten />}
       {seite === "sicherung" && <Sicherungen />}
       {seite === "papierkorb" && <Papierkorb />}
       {seite === "passwort" && (

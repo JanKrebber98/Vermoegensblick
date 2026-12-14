@@ -1,20 +1,17 @@
 // Reiter „Rebalancing“ (KAN-65): Ist und Ziel je Topf, Umschichtbetrag in Euro.
 // Nur Beträge je Topf, keine Kauf- oder Verkaufsempfehlung für einzelne Papiere (Plan).
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Badge, Group, Paper, Stack, Text, Title } from "@mantine/core";
+import { Alert, Badge, Button, Group, Paper, Stack, Text, Title } from "@mantine/core";
 import { useVerlauf } from "../lib/daten/aenderungen";
 import { rebalancingLaden } from "../lib/daten/rebalancing";
 import { fehlertext } from "../lib/db";
 import { rebalancingBerechnen, type TopfZeile } from "../lib/rebalancing";
 import { zeigeBetrag, zeigeProzent, zeigeZahl } from "../lib/rechnen/anzeige";
-import type { Dezimal } from "../lib/rechnen/dezimal";
 import { heuteIso } from "../lib/rechnen/eingabe";
+import { zeigeQuote } from "../lib/zielquoten";
 import { Erklaerung } from "../komponenten/Erklaerung";
 
-/** Zielquote und Toleranz wie eingegeben: „60 %“, „2,5 %“ (ohne angehängte Nullen). */
-const quote = (d: Dezimal) => `${zeigeZahl(d, { max: 2 })} %`;
-
-export function Rebalancing() {
+export function Rebalancing({ einstellen }: { einstellen: () => void }) {
   const { stand } = useVerlauf();
   const [geladen, setGeladen] = useState<Awaited<ReturnType<typeof rebalancingLaden>> | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
@@ -43,10 +40,12 @@ export function Rebalancing() {
     return (
       <Stack>
         {titel}
-        <Text size="lg">
-          Es gibt noch keinen Topf. Ein Topf fasst Anlagearten zusammen, z. B. alle Wertpapiere. Unter Einstellungen › Anlagearten kannst du
-          einer Klasse einen Topf geben.
-        </Text>
+        <Text size="lg">Es gibt noch keinen Topf. Ein Topf fasst Anlagearten zusammen, z. B. alle Wertpapiere.</Text>
+        <Group>
+          <Button size="md" onClick={einstellen}>
+            Zielquoten und Töpfe einstellen
+          </Button>
+        </Group>
       </Stack>
     );
   }
@@ -63,7 +62,10 @@ export function Rebalancing() {
 
       {!summe100 && (
         <Alert color="orange" title="Die Zielquoten ergeben nicht 100 %">
-          Zusammen sind es {quote(r.zielSumme)}. Die Ziele in Euro stimmen deshalb nicht ganz.
+          <Stack gap="sm" align="flex-start">
+            <Text inherit>Zusammen sind es {zeigeQuote(r.zielSumme)}. Die Ziele in Euro stimmen deshalb nicht ganz.</Text>
+            <Button onClick={einstellen}>Zielquoten einstellen</Button>
+          </Stack>
         </Alert>
       )}
 
@@ -97,6 +99,12 @@ export function Rebalancing() {
       <Text size="lg">
         Alle Töpfe zusammen: <b>{zeigeBetrag(r.gesamtCent)}</b>
       </Text>
+
+      <Group>
+        <Button variant="default" size="md" onClick={einstellen}>
+          Zielquoten und Töpfe ändern
+        </Button>
+      </Group>
 
       <Stack gap={4}>
         <Text c="dimmed">Das Programm nennt nur Beträge je Topf. Welche Anlage du kaufst oder verkaufst, entscheidest du selbst.</Text>
@@ -140,7 +148,7 @@ function TopfKarte({ z, mitGeld }: { z: TopfZeile; mitGeld: boolean }) {
             </>
           }
           betrag={zeigeBetrag(z.zielCent)}
-          zusatz={quote(z.zielProzent)}
+          zusatz={zeigeQuote(z.zielProzent)}
         />
         <Wert
           titel={
