@@ -83,7 +83,12 @@ export function MeineAnlagen({ startNeu = false, verlaufZeigen }: Props) {
     () => (daten ? ([...daten.anlagen.flatMap((a) => [...a.staende, ...a.buchungen].map((x) => x.datum))].sort()[0] ?? null) : null),
     [daten],
   );
-  const kontext: SpaltenKontext = { zeitraum: periode ? kurzName(periode) : "", mitErtraegen: blatt?.mitErtraegen ?? false };
+  const g = periode ? grenzen(periode, heute) : null;
+  const kontext: SpaltenKontext = {
+    zeitraum: periode ? kurzName(periode) : "",
+    mitErtraegen: blatt?.mitErtraegen ?? false,
+    zinsenBis: g === null || g.laufend ? "heute" : zeigeDatum(g.stichtag),
+  };
 
   useEffect(() => {
     gliederungLesen()
@@ -324,11 +329,12 @@ const SPALTEN: Record<Familie, SpalteDef[]> = {
     { titel: "Laufzeit", wort: "faelligkeit", zelle: (z) => <Faelligkeit z={z} /> },
     BETRAG,
     ZINS,
-    { titel: "Zinsen bis Fälligkeit", rechts: true, zelle: (z) => <Betrag cent={z.zinsenBisFaelligkeitCent} /> },
+    { titel: "Zinsen bis Fälligkeit", rechts: true, zelle: (z) => <Betrag cent={z.zinsenBisFaelligkeitCent} />, summe: (s) => <Betrag cent={s.zinsenBisFaelligkeitCent} /> },
+    { titel: "Endbetrag", wort: "endbetrag", rechts: true, zelle: (z) => <Betrag cent={z.endbetragCent} />, summe: (s) => <Betrag cent={s.endbetragCent} /> },
     ANTEIL,
     STAND,
   ],
-  tagesgeld: [BETRAG, ZINS, { titel: "Zinsen pro Jahr", rechts: true, zelle: (z) => <Betrag cent={z.zinsenProJahrCent} /> }, SEIT_PFLEGE, ANTEIL, STAND],
+  tagesgeld: [BETRAG, ZINS, { titel: "Zinsen pro Jahr", rechts: true, zelle: (z) => <Betrag cent={z.zinsenProJahrCent} />, summe: (s) => <Betrag cent={s.zinsenProJahrCent} /> }, SEIT_PFLEGE, ANTEIL, STAND],
   betrag: [BETRAG, ANTEIL, STAND],
 };
 
@@ -358,8 +364,10 @@ interface SpaltenKontext {
   zeitraum: string;
   /** Spalte „Erträge“ nur, wenn Erträge erfasst sind (KAN-181) */
   mitErtraegen: boolean;
+  /** Festgeld: Zinsen bis „heute“ bzw. bis zum Stichtag eines früheren Zeitraums (KAN-60) */
+  zinsenBis: string;
 }
-const Spalten = createContext<SpaltenKontext>({ zeitraum: "", mitErtraegen: false });
+const Spalten = createContext<SpaltenKontext>({ zeitraum: "", mitErtraegen: false, zinsenBis: "heute" });
 
 /** Veränderung im Zeitraum und Erträge, vor dem Anteil; Festgeld ohne Veränderung (sein Betrag bleibt gleich). */
 function zeitraumSpalten(familie: Familie, k: SpaltenKontext): SpalteDef[] {
@@ -385,7 +393,20 @@ function zeitraumSpalten(familie: Familie, k: SpaltenKontext): SpalteDef[] {
 
 /** Spalten einer Tabelle: Bank (nur „nach Art“), die der Familie mit Zeitraum-Spalten vor dem Anteil, dann eigene Felder. */
 function spaltenFuer(tabelle: Tabelle, mitBank: boolean, k: SpaltenKontext): SpalteDef[] {
-  const grund = SPALTEN[tabelle.familie];
+  let grund = SPALTEN[tabelle.familie];
+  // Festgeld: aufgelaufene Zinsen gleich nach dem Zins, vor den Zinsen bis Fälligkeit (KAN-60)
+  if (tabelle.familie === "festgeld") {
+    const nachZins = grund.indexOf(ZINS) + 1;
+    const bisher: SpalteDef = {
+      titel: `Zinsen bis ${k.zinsenBis}`,
+      schluessel: "zinsen-bisher",
+      wort: "aufgelaufeneZinsen",
+      rechts: true,
+      zelle: (z) => <Betrag cent={z.zinsenBisherCent} />,
+      summe: (s) => <Betrag cent={s.zinsenBisherCent} />,
+    };
+    grund = [...grund.slice(0, nachZins), bisher, ...grund.slice(nachZins)];
+  }
   const i = grund.indexOf(ANTEIL);
   return [...(mitBank ? [BANK] : []), ...grund.slice(0, i), ...zeitraumSpalten(tabelle.familie, k), ...grund.slice(i), ...tabelle.felder.map(feldSpalte)];
 }
@@ -486,7 +507,7 @@ function SummenZeile({ titel, summe, spalten }: { titel: string; summe: Summe; s
 }
 
 function BlockAnzeige({ block, aktionen, klein = false }: { block: Block; aktionen: Aktionen; klein?: boolean }) {
-  const zeitraumName = useContext(Spalten).zeitraum;
+  const { zeitraum: zeitraumName, zinsenBis } = useContext(Spalten);
   const gruppen = block.tabellen.reduce((n, t) => n + t.gruppen.length, 0);
   const s = block.summe;
   return (
@@ -530,6 +551,13 @@ function BlockAnzeige({ block, aktionen, klein = false }: { block: Block; aktion
           )}
         </Text>
       )}
+      {s.zinsenBisFaelligkeitCent !== null && (
+        <Text fw={700}>
+          Zinsen Festgeld: bis {zinsenBis} {zeigeBetrag(s.zinsenBisherCent ?? 0)}, bis Fälligkeit {zeigeBetrag(s.zinsenBisFaelligkeitCent)}, Endbetrag{" "}
+          {zeigeBetrag(s.endbetragCent ?? 0)}
+        </Text>
+      )}
+      {s.zinsenProJahrCent !== null && <Text fw={700}>Zinsen Tagesgeld pro Jahr: {zeigeBetrag(s.zinsenProJahrCent)}</Text>}
       <OhneWert anzahl={s.ohneWert} />
     </Paper>
   );

@@ -31,6 +31,9 @@ export const FACHWOERTER = {
   thesaurierend: "Thesaurierend heißt: Der Fonds zahlt Erträge nicht aus, sondern legt sie gleich wieder an.",
   ausschuettend: "Ausschüttend heißt: Der Fonds zahlt Erträge regelmäßig auf dein Konto aus.",
   faelligkeit: "Am Fälligkeitstag endet ein Festgeld, und du bekommst Betrag und Zinsen zurück.",
+  aufgelaufeneZinsen:
+    "So viel Zinsen hat dein Festgeld seit Beginn schon verdient. Ausgezahlt werden sie erst am Fälligkeitstag. Gerechnet: Betrag × Zinssatz × Tage ÷ 365.",
+  endbetrag: "Der Endbetrag ist das, was du am Fälligkeitstag zurückbekommst: der angelegte Betrag plus alle Zinsen bis dahin (vor Steuern).",
   umrechnungskurs: "Der Umrechnungskurs sagt, wie viel Euro eine Einheit der fremden Währung wert ist, z. B. 1 US-Dollar = 0,92 €.",
   freistellungsauftrag:
     "Mit einem Freistellungsauftrag sagst du der Bank, bis zu welchem Betrag sie keine Steuer auf deine Erträge abziehen soll.",
