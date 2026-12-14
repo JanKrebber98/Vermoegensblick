@@ -51,7 +51,8 @@ export interface Uebersicht {
   /** Vermögen minus Schulden, Cent */
   gesamtCent: number;
   seitPflege: Veraenderung | null;
-  seitJahresbeginn: Veraenderung | null;
+  /** Veränderung im gewählten Zeitraum (KAN-312), ohne Angabe seit Jahresbeginn */
+  imZeitraum: Veraenderung | null;
   /** Je Klasse mit laufenden Anlagen, in der Reihenfolge der Klassen */
   kacheln: Kachel[];
   /** Anlagen ohne berechenbaren Wert (fehlen in den Summen) */
@@ -110,22 +111,31 @@ class Summe {
   }
 }
 
-/** Alles für den Reiter „Übersicht“. `letzteAktualisierung`: Datum des letzten Werte-Assistenten oder `null`. */
-export function uebersichtBerechnen(anlagen: readonly UebersichtAnlage[], heute: string, letzteAktualisierung: string | null): Uebersicht {
-  const jahresbeginn = `${Number(heute.slice(0, 4)) - 1}-12-31`;
+/**
+ * Alles für den Reiter „Übersicht“. `letzteAktualisierung`: Datum des letzten Werte-Assistenten oder `null`.
+ * `zeitraum` (KAN-312): Werte gelten am Stichtag, die Veränderung von Vortag bis Stichtag; ohne Angabe das
+ * laufende Jahr bis heute. Die Hinweise gelten immer für heute.
+ */
+export function uebersichtBerechnen(
+  anlagen: readonly UebersichtAnlage[],
+  heute: string,
+  letzteAktualisierung: string | null,
+  zeitraum: { vortag: string; stichtag: string } = { vortag: `${Number(heute.slice(0, 4)) - 1}-12-31`, stichtag: heute },
+): Uebersicht {
+  const { vortag, stichtag } = zeitraum;
   const seitPflege = new Summe();
-  const seitJahr = new Summe();
+  const imZeitraum = new Summe();
   let gesamt = Big(0);
   let ohneWert = 0;
   const posten: { wert: Dezimal | null; schuld: boolean; klasse: KlasseInfo; laeuft: boolean }[] = [];
-  const einlagen = new Map<string, { bank: string; euro: Dezimal }>();
 
   for (const { daten: a, klasse } of anlagen) {
     const pd = positionDaten(a);
     const schuld = klasse.zaehlt_als === "schuld";
     const vz = schuld ? -1 : 1;
-    const laeuft = a.position.beendet_am === null;
-    const w = wertZum(pd, heute);
+    // Am Stichtag: schon angelegt (Wertstand bis dahin) und nicht beendet
+    const laeuft = (a.position.beendet_am === null || a.position.beendet_am > stichtag) && a.staende.some((s) => s.datum <= stichtag);
+    const w = wertZum(pd, stichtag);
     if (!w.erfasst) {
       if (w.grund === "angabe_fehlt") ohneWert++;
       posten.push({ wert: null, schuld, klasse, laeuft });
@@ -134,21 +144,18 @@ export function uebersichtBerechnen(anlagen: readonly UebersichtAnlage[], heute:
     gesamt = gesamt.plus(w.euro.times(vz));
     posten.push({ wert: w.euro, schuld, klasse, laeuft });
 
-    const vorher = vorletzterStand(pd, heute);
-    const vp = seitLetzterPflege(pd, heute);
-    if (vorher !== null && vp !== null) {
-      const anfang = wertOderNull(pd, vorher);
-      if (anfang !== null) seitPflege.add(vp, anfang.plus(zufluesse(pd, vorher, heute)), vz);
+    // „Seit der letzten Aktualisierung“ gibt es nur im laufenden Zeitraum
+    if (stichtag === heute) {
+      const vorher = vorletzterStand(pd, heute);
+      const vp = seitLetzterPflege(pd, heute);
+      if (vorher !== null && vp !== null) {
+        const anfang = wertOderNull(pd, vorher);
+        if (anfang !== null) seitPflege.add(vp, anfang.plus(zufluesse(pd, vorher, heute)), vz);
+      }
     }
-    const vj = veraenderungImZeitraum(pd, jahresbeginn, heute);
-    const anfangJahr = wertOderNull(pd, jahresbeginn);
-    if (vj !== null && anfangJahr !== null) seitJahr.add(vj, anfangJahr.plus(zufluesse(pd, jahresbeginn, heute)), vz);
-
-    if (laeuft && !schuld && EINLAGEN.has(a.typ.eingabeart)) {
-      const schluessel = a.konto.bank.trim().toLocaleLowerCase("de-DE");
-      const bisher = einlagen.get(schluessel);
-      einlagen.set(schluessel, { bank: bisher?.bank ?? a.konto.bank.trim(), euro: (bisher?.euro ?? Big(0)).plus(w.euro) });
-    }
+    const vj = veraenderungImZeitraum(pd, vortag, stichtag);
+    const anfangWert = wertOderNull(pd, vortag);
+    if (vj !== null && anfangWert !== null) imZeitraum.add(vj, anfangWert.plus(zufluesse(pd, vortag, stichtag)), vz);
   }
 
   // Kacheln: nur Klassen mit laufenden Anlagen; Anteil nach Vermögen ohne Schulden
@@ -165,11 +172,25 @@ export function uebersichtBerechnen(anlagen: readonly UebersichtAnlage[], heute:
     leer: anlagen.length === 0,
     gesamtCent: euroZuCent(gesamt) ?? 0,
     seitPflege: seitPflege.ergebnis(),
-    seitJahresbeginn: seitJahr.ergebnis(),
+    imZeitraum: imZeitraum.ergebnis(),
     kacheln,
     ohneWert,
-    hinweise: hinweiseBerechnen(anlagen, heute, letzteAktualisierung, einlagen),
+    hinweise: hinweiseBerechnen(anlagen, heute, letzteAktualisierung, einlagenHeute(anlagen, heute)),
   };
+}
+
+/** Fest- und Tagesgeld je Bank heute (für den Hinweis zur Einlagensicherung, unabhängig vom Zeitraum). */
+function einlagenHeute(anlagen: readonly UebersichtAnlage[], heute: string): Map<string, { bank: string; euro: Dezimal }> {
+  const einlagen = new Map<string, { bank: string; euro: Dezimal }>();
+  for (const { daten: a, klasse } of anlagen) {
+    if (a.position.beendet_am !== null || klasse.zaehlt_als === "schuld" || !EINLAGEN.has(a.typ.eingabeart)) continue;
+    const w = wertZum(positionDaten(a), heute);
+    if (!w.erfasst) continue;
+    const schluessel = a.konto.bank.trim().toLocaleLowerCase("de-DE");
+    const bisher = einlagen.get(schluessel);
+    einlagen.set(schluessel, { bank: bisher?.bank ?? a.konto.bank.trim(), euro: (bisher?.euro ?? Big(0)).plus(w.euro) });
+  }
+  return einlagen;
 }
 
 function hinweiseBerechnen(

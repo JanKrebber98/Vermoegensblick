@@ -55,7 +55,7 @@ const betrag = (klasse: KlasseInfo, cent: number, p: Partial<Position> & { bank?
 describe("Übersicht: Summen und Kacheln (KAN-169, KAN-170)", () => {
   it("ohne Anlagen ist die Übersicht leer", () => {
     const u = uebersichtBerechnen([], HEUTE, null);
-    expect(u).toMatchObject({ leer: true, gesamtCent: 0, seitPflege: null, seitJahresbeginn: null, kacheln: [], hinweise: [] });
+    expect(u).toMatchObject({ leer: true, gesamtCent: 0, seitPflege: null, imZeitraum: null, kacheln: [], hinweise: [] });
   });
 
   it("Gesamtvermögen und eine Kachel je Klasse mit Anteil, in der Reihenfolge der Klassen", () => {
@@ -115,8 +115,8 @@ describe("Übersicht: Veränderung (KAN-169)", () => {
     );
     const u = uebersichtBerechnen([etf], HEUTE, "2026-11-30");
     // 1.650 − 1.000 − 500 = 150 €; 150 ÷ 1.500 = 10 %
-    expect(u.seitJahresbeginn?.cent).toBe(15_000);
-    expect(u.seitJahresbeginn?.prozent?.toFixed(1)).toBe("10.0");
+    expect(u.imZeitraum?.cent).toBe(15_000);
+    expect(u.imZeitraum?.prozent?.toFixed(1)).toBe("10.0");
   });
 
   it("seit der letzten Aktualisierung: letzter gegen vorletzten Wertstand", () => {
@@ -151,7 +151,59 @@ describe("Übersicht: Veränderung (KAN-169)", () => {
     const u = uebersichtBerechnen([fg], HEUTE, "2026-12-10");
     expect(u.gesamtCent).toBe(0);
     expect(u.seitPflege?.cent).toBe(90_000);
-    expect(u.seitJahresbeginn?.cent).toBe(90_000);
+    expect(u.imZeitraum?.cent).toBe(90_000);
+  });
+});
+
+describe("Übersicht: gewählter Zeitraum (KAN-312)", () => {
+  // Festgeld 30.000 € von Dez. 2025 bis zur Auszahlung am 10.12.2026; ETF erst ab 2026
+  const fg = () =>
+    anlage(
+      FESTGELD,
+      "betrag_zins_laufzeit",
+      { beendet_am: "2026-12-10", faellig_am: "2026-12-10" },
+      [
+        { datum: "2025-12-10", betrag: 3_000_000 },
+        { datum: "2026-12-10", betrag: 0 },
+      ],
+      [
+        { datum: "2025-12-10", betrag: 3_000_000 },
+        { datum: "2026-12-10", art: "auszahlung", betrag: 3_090_000 },
+      ],
+    );
+  const etf = () =>
+    anlage(
+      WERTPAPIERE,
+      "stueck_kurs",
+      {},
+      [
+        { datum: "2026-03-31", stueckzahl: "10", kurs: "100" },
+        { datum: "2026-11-30", stueckzahl: "10", kurs: "120" },
+      ],
+      [{ datum: "2026-03-31", betrag: 100_000 }],
+    );
+
+  it("früheres Jahr: Stand am Stichtag, Kacheln nur mit Anlagen von damals, keine „seit der letzten Aktualisierung“", () => {
+    const u = uebersichtBerechnen([fg(), etf()], HEUTE, "2026-12-10", { vortag: "2024-12-31", stichtag: "2025-12-31" });
+    expect(u.gesamtCent).toBe(3_000_000);
+    expect(u.kacheln.map((k) => [k.klasse.name, k.cent])).toEqual([["Festgeld", 3_000_000]]);
+    expect(u.seitPflege).toBeNull();
+    // Das Festgeld kam erst im Dezember 2025 dazu: eingezahlt, kein Gewinn
+    expect(u.imZeitraum?.cent).toBe(0);
+  });
+
+  it("Monat: Veränderung nur in diesem Monat", () => {
+    const u = uebersichtBerechnen([etf()], HEUTE, null, { vortag: "2026-10-31", stichtag: "2026-11-30" });
+    expect(u.gesamtCent).toBe(120_000);
+    expect(u.imZeitraum?.cent).toBe(20_000);
+  });
+
+  it("die Hinweise gelten trotzdem für heute", () => {
+    const tg = betrag(TAGESGELD, 12_000_000, { bank: "Sparkasse" }, "betrag_zins");
+    const u = uebersichtBerechnen([tg], HEUTE, "2026-12-01", { vortag: "2024-12-31", stichtag: "2025-12-31" });
+    // Im Jahr 2025 gab es das Tagesgeld noch nicht (Wertstand vom 30.11.2026), der Hinweis kommt trotzdem
+    expect(u.gesamtCent).toBe(0);
+    expect(u.hinweise).toEqual([{ art: "einlagensicherung", bank: "Sparkasse", cent: 12_000_000 }]);
   });
 });
 
