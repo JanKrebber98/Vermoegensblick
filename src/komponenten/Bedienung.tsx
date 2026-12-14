@@ -35,10 +35,10 @@ export function useAbschicken(schliessen: () => void) {
 export function Pfeile({ oben, unten, name }: { oben: (() => void) | null; unten: (() => void) | null; name: string }) {
   return (
     <Group gap={4} wrap="nowrap">
-      <ActionIcon variant="default" size="lg" disabled={!oben} onClick={oben ?? undefined} aria-label={`${name} nach oben`} title="Nach oben">
+      <ActionIcon className="sortier-pfeil" variant="default" size="lg" disabled={!oben} onClick={oben ?? undefined} aria-label={`${name} nach oben`} title="Nach oben">
         ↑
       </ActionIcon>
-      <ActionIcon variant="default" size="lg" disabled={!unten} onClick={unten ?? undefined} aria-label={`${name} nach unten`} title="Nach unten">
+      <ActionIcon className="sortier-pfeil" variant="default" size="lg" disabled={!unten} onClick={unten ?? undefined} aria-label={`${name} nach unten`} title="Nach unten">
         ↓
       </ActionIcon>
     </Group>
