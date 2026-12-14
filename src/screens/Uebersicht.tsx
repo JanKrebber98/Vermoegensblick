@@ -1,5 +1,5 @@
 // Reiter „Übersicht“ (KAN-54): Gesamtvermögen, Veränderung, Kacheln je Klasse, Ringdiagramm, Hinweise.
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { DonutChart } from "@mantine/charts";
 import { Alert, Box, Button, Group, Paper, SimpleGrid, Stack, Text, Title } from "@mantine/core";
 import { useVerlauf } from "../lib/daten/aenderungen";
@@ -7,7 +7,9 @@ import { uebersichtLaden } from "../lib/daten/uebersicht";
 import { fehlertext } from "../lib/db";
 import { zeigeBetrag, zeigeDatum, zeigeProzent } from "../lib/rechnen/anzeige";
 import { heuteIso } from "../lib/rechnen/eingabe";
-import { type FestgeldHinweis, type Hinweis, type Uebersicht as Daten, uebersichtBerechnen, type Veraenderung } from "../lib/uebersicht";
+import { type FestgeldHinweis, type Hinweis, type UebersichtAnlage, uebersichtBerechnen, type Veraenderung } from "../lib/uebersicht";
+import { grenzen, langName } from "../lib/zeitraum";
+import { useZeitraum, ZeitraumLeiste } from "../komponenten/Zeitraum";
 import { Erklaerung } from "../komponenten/Erklaerung";
 
 interface Props {
@@ -19,20 +21,34 @@ interface Props {
 
 export function Uebersicht({ neueAnlage, aktualisieren }: Props) {
   const { stand } = useVerlauf();
-  const [daten, setDaten] = useState<Daten | null>(null);
+  const [geladen, setGeladen] = useState<{ anlagen: UebersichtAnlage[]; letzteAktualisierung: string | null } | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
+  const heute = heuteIso();
+  // Gewählter Zeitraum (KAN-312), gemeinsam mit „Meine Anlagen“ und „Verlauf“ gemerkt
+  const [periode, setPeriode] = useZeitraum(heute);
 
   useEffect(() => {
     uebersichtLaden()
-      .then(({ anlagen, letzteAktualisierung }) => {
-        setDaten(uebersichtBerechnen(anlagen, heuteIso(), letzteAktualisierung));
+      .then((g) => {
+        setGeladen(g);
         setFehler(null);
       })
       .catch((e) => setFehler(fehlertext(e)));
   }, [stand]);
 
+  const g = periode ? grenzen(periode, heute) : null;
+  // Blättern rechnet nur neu, lädt nicht neu
+  const daten = useMemo(
+    () => (geladen && g ? uebersichtBerechnen(geladen.anlagen, heute, geladen.letzteAktualisierung, { vortag: g.vortag, stichtag: g.stichtag }) : null),
+    [geladen, heute, g?.vortag, g?.stichtag],
+  );
+  const fruehestes = useMemo(
+    () => (geladen ? ([...geladen.anlagen.flatMap(({ daten: a }) => [...a.staende, ...a.buchungen].map((x) => x.datum))].sort()[0] ?? null) : null),
+    [geladen],
+  );
+
   if (fehler) return <Alert color="red">Die Übersicht ließ sich nicht laden: {fehler}</Alert>;
-  if (!daten) return null;
+  if (!daten || !periode || !g) return null;
 
   if (daten.leer) {
     return (
@@ -58,18 +74,24 @@ export function Uebersicht({ neueAnlage, aktualisieren }: Props) {
     <Stack gap="lg">
       <Title order={2}>Übersicht</Title>
 
+      {/* Hinweise gelten für heute, darum vor der Zeitraum-Leiste */}
       {daten.hinweise.map((h) => (
         <HinweisAnzeige key={hinweisSchluessel(h)} h={h} aktualisieren={aktualisieren} />
       ))}
 
+      <ZeitraumLeiste periode={periode} setPeriode={setPeriode} heute={heute} fruehestes={fruehestes} />
+
       <Paper withBorder p="lg">
-        <Text c="dimmed">Gesamtvermögen</Text>
+        <Text c="dimmed">{g.laufend ? "Gesamtvermögen" : `Gesamtvermögen am ${zeigeDatum(g.stichtag)}`}</Text>
         <Text fz="2.5rem" fw={700} lh={1.2}>
           {zeigeBetrag(daten.gesamtCent)}
         </Text>
         <Stack gap={4} mt="sm">
           <VeraenderungZeile titel="Seit der letzten Aktualisierung" v={daten.seitPflege} />
-          <VeraenderungZeile titel="Seit Jahresbeginn" v={daten.seitJahresbeginn} />
+          <VeraenderungZeile
+            titel={g.laufend ? (periode.raster === "jahr" ? "Seit Jahresbeginn" : "Seit Monatsbeginn") : `Veränderung ${langName(periode)}`}
+            v={daten.imZeitraum}
+          />
         </Stack>
         {daten.ohneWert > 0 && (
           <Text c="dimmed" mt="sm">
