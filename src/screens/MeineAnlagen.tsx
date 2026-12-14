@@ -1,106 +1,524 @@
-// Reiter „Meine Anlagen“. Das ganze Blatt wie auf der Skizze kommt mit Phase 3 (KAN-55); bis dahin
-// „Neue Anlage anlegen“ (KAN-27) und eine schlichte Liste je Konto mit „Bearbeiten“ (KAN-28) und, im
-// genauen Weg, „Käufe und Verkäufe“ (KAN-30).
-import { useEffect, useState } from "react";
-import { Button, Group, Paper, Stack, Table, Text, Title } from "@mantine/core";
+// Reiter „Meine Anlagen“ (KAN-55): alles auf einem Blatt wie auf der Skizze, umschaltbar nach Art oder
+// nach Bank (KAN-63). Von hier aus: „Neue Anlage anlegen“ (KAN-27), „Bearbeiten“ (KAN-28) und im genauen
+// Weg „Käufe und Verkäufe“ (KAN-30). Gerechnet wird in `lib/meineAnlagen.ts`.
+import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
+import { Accordion, Alert, Badge, Box, Button, Group, Paper, SegmentedControl, Stack, Table, Text, Title } from "@mantine/core";
 import { useVerlauf } from "../lib/daten/aenderungen";
 import { kontoName } from "../lib/daten/konten";
-import { type Klasse, klassen, type Konto, konten, type Position, positionen, type Typ, typen } from "../lib/daten/tabellen";
+import { blattLaden, type Gliederung, gliederungLesen, gliederungMerken } from "../lib/daten/meineAnlagen";
+import { fehlertext } from "../lib/db";
+import type { Fachwort } from "../lib/fachwoerter";
+import { feldWertAnzeigen } from "../lib/feldwerte";
+import {
+  type Block,
+  type Familie,
+  type FeldSpalte,
+  faelligkeitStufe,
+  type MeineAnlagenBlatt,
+  type Summe,
+  type Tabelle,
+  type Veraenderung,
+  type Zeile,
+} from "../lib/meineAnlagen";
+import { zeigeBetrag, zeigeDatum, zeigeProzent, zeigeZahl } from "../lib/rechnen/anzeige";
+import type { Dezimal } from "../lib/rechnen/dezimal";
+import { heuteIso } from "../lib/rechnen/eingabe";
+import { Erklaerung } from "../komponenten/Erklaerung";
 import { AnlageBearbeiten } from "./AnlageBearbeiten";
 import { Buchungen } from "./Buchungen";
 import { NeueAnlage } from "./NeueAnlage";
 
 type Ansicht = { art: "liste" } | { art: "neu" } | { art: "buchungen"; positionId: number } | { art: "bearbeiten"; positionId: number };
 
-interface Daten {
-  anlagen: Position[];
-  konten: Konto[];
-  typen: Typ[];
-  klassen: Klasse[];
+/** Was die Knöpfe einer Zeile öffnen. */
+interface Aktionen {
+  bearbeiten: (positionId: number) => void;
+  buchungen: (positionId: number) => void;
 }
 
 /** `startNeu`: gleich mit „Neue Anlage anlegen“ beginnen (aus der leeren Übersicht, KAN-173). */
 export function MeineAnlagen({ startNeu = false }: { startNeu?: boolean }) {
   const { stand } = useVerlauf();
   const [ansicht, setAnsicht] = useState<Ansicht>({ art: startNeu ? "neu" : "liste" });
-  const [daten, setDaten] = useState<Daten | null>(null);
+  const [blatt, setBlatt] = useState<MeineAnlagenBlatt | null>(null);
+  const [fehler, setFehler] = useState<string | null>(null);
+  const [gliederung, setGliederung] = useState<Gliederung | null>(null);
 
   useEffect(() => {
-    Promise.all([positionen.alle(), konten.alle(), typen.alle(), klassen.alle()])
-      .then(([anlagen, k, t, kl]) => setDaten({ anlagen, konten: k, typen: t, klassen: kl }))
-      .catch(() => setDaten(null));
+    blattLaden(heuteIso())
+      .then((b) => {
+        setBlatt(b);
+        setFehler(null);
+      })
+      .catch((e) => setFehler(fehlertext(e)));
   }, [stand]);
+
+  useEffect(() => {
+    gliederungLesen()
+      .then(setGliederung)
+      .catch(() => setGliederung("art"));
+  }, []);
+
+  const gliederungWaehlen = (g: Gliederung) => {
+    setGliederung(g);
+    // Nur eine Vorliebe: scheitert das Merken, bleibt die Wahl bis zum Neustart
+    gliederungMerken(g).catch(() => {});
+  };
 
   const zurListe = () => setAnsicht({ art: "liste" });
   if (ansicht.art === "buchungen") return <Buchungen positionId={ansicht.positionId} zurueck={zurListe} />;
   if (ansicht.art === "bearbeiten") return <AnlageBearbeiten positionId={ansicht.positionId} zurueck={zurListe} />;
+  if (ansicht.art === "neu") {
+    return (
+      <Stack>
+        <Title order={2}>Neue Anlage anlegen</Title>
+        <NeueAnlage fertig={zurListe} />
+      </Stack>
+    );
+  }
 
-  const neu = ansicht.art === "neu";
-  // Nur Anlagen, die zu sehen sind: Konto, Typ und Klasse nicht im Papierkorb (KAN-298)
-  const typ = (p: Position) => daten?.typen.find((t) => t.id === p.typ_id);
-  const sichtbar = (daten?.anlagen ?? []).filter((p) => {
-    const t = typ(p);
-    return t !== undefined && daten!.klassen.some((k) => k.id === t.klasse_id) && daten!.konten.some((k) => k.id === p.konto_id);
-  });
+  const aktionen: Aktionen = {
+    bearbeiten: (positionId) => setAnsicht({ art: "bearbeiten", positionId }),
+    buchungen: (positionId) => setAnsicht({ art: "buchungen", positionId }),
+  };
+  const leer = blatt !== null && blatt.konten.length === 0 && blatt.beendet.length === 0;
 
   return (
-    <Stack>
+    <Stack gap="lg">
       <Group justify="space-between">
-        <Title order={2}>{neu ? "Neue Anlage anlegen" : "Meine Anlagen"}</Title>
-        {!neu && (
+        <Title order={2}>Meine Anlagen</Title>
+        <Group>
+          {!leer && gliederung && (
+            <SegmentedControl
+              size="md"
+              value={gliederung}
+              onChange={(v) => gliederungWaehlen(v as Gliederung)}
+              data={[
+                { value: "art", label: "Nach Art" },
+                { value: "bank", label: "Nach Bank" },
+              ]}
+              aria-label="Anlagen gliedern"
+            />
+          )}
           <Button size="md" onClick={() => setAnsicht({ art: "neu" })}>
             Neue Anlage anlegen
           </Button>
-        )}
+        </Group>
       </Group>
-      {neu ? (
-        <NeueAnlage fertig={zurListe} />
-      ) : (
+
+      {fehler && <Alert color="red">Deine Anlagen ließen sich nicht laden: {fehler}</Alert>}
+      {leer && <Text size="lg">Du hast noch keine Anlagen angelegt.</Text>}
+
+      {blatt && gliederung === "art" && (
         <>
-          {daten && sichtbar.length === 0 && <Text>Du hast noch keine Anlagen angelegt.</Text>}
-          {daten?.konten.map((k) => {
-            const liste = sichtbar.filter((p) => p.konto_id === k.id);
-            if (!liste.length) return null;
-            return (
-              <Paper withBorder p="lg" key={k.id}>
-                <Title order={3} mb="sm">
-                  {kontoName(k)}
-                </Title>
-                <Table fz="md">
-                  <Table.Tbody>
-                    {liste.map((p) => (
-                      <Table.Tr key={p.id}>
-                        <Table.Td>
-                          {p.name}
-                          {p.beendet_am && (
-                            <Text size="sm" c="dimmed">
-                              beendet
-                            </Text>
-                          )}
-                        </Table.Td>
-                        <Table.Td>{typ(p)?.name}</Table.Td>
-                        <Table.Td>
-                          <Group gap="xs" justify="flex-end" wrap="nowrap">
-                            {p.erfassung === "genau" && (
-                              <Button variant="light" onClick={() => setAnsicht({ art: "buchungen", positionId: p.id })}>
-                                Käufe und Verkäufe
-                              </Button>
-                            )}
-                            <Button variant="default" onClick={() => setAnsicht({ art: "bearbeiten", positionId: p.id })}>
-                              Bearbeiten
-                            </Button>
-                          </Group>
-                        </Table.Td>
-                      </Table.Tr>
-                    ))}
-                  </Table.Tbody>
-                </Table>
-              </Paper>
-            );
-          })}
-          <Text c="dimmed">Die ausführliche Übersicht mit Werten und Gewinnen kommt mit einer der nächsten Versionen.</Text>
+          {blatt.bloecke.map((b) => (
+            <BlockAnzeige key={b.klasse.id} block={b} aktionen={aktionen} />
+          ))}
+          {blatt.konten.length > 0 && <GesamtAnzeige blatt={blatt} />}
+          {blatt.schulden.length > 0 && (
+            <>
+              <Title order={3}>Schulden</Title>
+              {blatt.schulden.map((b) => (
+                <BlockAnzeige key={b.klasse.id} block={b} aktionen={aktionen} />
+              ))}
+            </>
+          )}
         </>
       )}
+
+      {blatt && gliederung === "bank" && blatt.konten.length > 0 && (
+        <>
+          <Accordion multiple variant="separated" chevronPosition="left">
+            {blatt.konten.map((k) => (
+              <Accordion.Item key={k.konto.id} value={String(k.konto.id)}>
+                <Accordion.Control>
+                  <Group justify="space-between" wrap="wrap" gap="xs">
+                    <Box>
+                      <Text fw={700} size="lg">
+                        {kontoName(k.konto)}
+                      </Text>
+                      <Text c="dimmed">{k.anzahlJeTyp.map((x) => `${x.typ.name} (${x.anzahl})`).join(", ")}</Text>
+                    </Box>
+                    <Text fw={700} size="lg">
+                      {zeigeBetrag(k.nettoCent)}
+                    </Text>
+                  </Group>
+                </Accordion.Control>
+                <Accordion.Panel>
+                  <Stack>
+                    {k.bloecke.map((b) => (
+                      <BlockAnzeige key={b.klasse.id} block={b} aktionen={aktionen} klein />
+                    ))}
+                  </Stack>
+                </Accordion.Panel>
+              </Accordion.Item>
+            ))}
+          </Accordion>
+          <GesamtAnzeige blatt={blatt} />
+        </>
+      )}
+
+      {blatt && blatt.beendet.length > 0 && <BeendetAnzeige blatt={blatt} aktionen={aktionen} />}
     </Stack>
+  );
+}
+
+// ---------------------------------------------------------------- Bausteine
+
+const nichtErfasst = (
+  <Text span c="dimmed" size="sm">
+    nicht erfasst
+  </Text>
+);
+
+function Betrag({ cent }: { cent: number | null }) {
+  return cent === null ? nichtErfasst : <>{zeigeBetrag(cent)}</>;
+}
+
+/** Gewinne grün mit „+“, Verluste rot mit „−“. */
+function Gewinn({ cent, prozent }: { cent: number | null; prozent?: Dezimal | null }) {
+  if (cent === null) return nichtErfasst;
+  const farbe = cent > 0 ? "teal.9" : cent < 0 ? "red.9" : undefined;
+  return (
+    <Text span c={farbe} fw={cent === 0 ? undefined : 600} inherit>
+      {prozent === undefined ? zeigeBetrag(cent, { vorzeichen: true }) : prozent === null ? "–" : zeigeProzent(prozent, { vorzeichen: true })}
+    </Text>
+  );
+}
+
+function Anteil({ anteil }: { anteil: Dezimal | null }) {
+  return anteil === null ? <>–</> : <>{zeigeProzent(anteil)}</>;
+}
+
+function Datum({ iso }: { iso: string | null }) {
+  return iso === null ? nichtErfasst : <>{zeigeDatum(iso)}</>;
+}
+
+/** Stückzahl, Nennwert oder Kurs mit Einheit. */
+function Zahl({ wert, einheit, max = 6 }: { wert: Dezimal | null; einheit: string; max?: number }) {
+  return wert === null ? nichtErfasst : <>{`${zeigeZahl(wert, { min: 2, max })} ${einheit}`}</>;
+}
+
+function Faelligkeit({ z }: { z: Zeile }) {
+  const p = z.anlage.position;
+  const stufe = faelligkeitStufe(z.tageBisFaellig);
+  return (
+    <Stack gap={2}>
+      <Text span inherit style={{ whiteSpace: "nowrap" }}>
+        {p.beginn ? zeigeDatum(p.beginn) : "?"} – {p.faellig_am ? zeigeDatum(p.faellig_am) : "?"}
+      </Text>
+      {stufe === "faellig" && (
+        <Badge color="red.9" size="lg" tt="none">
+          fällig
+        </Badge>
+      )}
+      {stufe === "bald" && (
+        <Badge color="yellow" variant="light" size="lg" tt="none">
+          {z.tageBisFaellig === 1 ? "fällig in 1 Tag" : `fällig in ${z.tageBisFaellig} Tagen`}
+        </Badge>
+      )}
+    </Stack>
+  );
+}
+
+// ---------------------------------------------------------------- Spalten je Familie
+
+interface SpalteDef {
+  titel: string;
+  /** Eindeutig je Tabelle; ohne: der Titel */
+  schluessel?: string;
+  wort?: Fachwort;
+  /** Zahlen rechtsbündig */
+  rechts?: boolean;
+  zelle: (z: Zeile) => ReactNode;
+  /** Inhalt in Summenzeilen; ohne: leer */
+  summe?: (s: Summe) => ReactNode;
+}
+
+const BANK: SpalteDef = {
+  titel: "Bank",
+  zelle: (z) => (
+    <Text span inherit style={{ whiteSpace: "nowrap" }}>
+      {z.anlage.konto.bank}
+    </Text>
+  ),
+};
+const ANTEIL: SpalteDef = { titel: "Anteil", wort: "anteil", rechts: true, zelle: (z) => <Anteil anteil={z.anteil} />, summe: (s) => <Anteil anteil={s.anteil} /> };
+const STAND: SpalteDef = { titel: "Stand vom", zelle: (z) => <Datum iso={z.standVom} /> };
+const SEIT_PFLEGE: SpalteDef = {
+  titel: "Seit letzter Aktualisierung",
+  rechts: true,
+  zelle: (z) => (z.seitPflegeCent === null ? <>–</> : <Gewinn cent={z.seitPflegeCent} />),
+  summe: (s) => (s.seitPflegeCent === null ? null : <Gewinn cent={s.seitPflegeCent} />),
+};
+const BETRAG: SpalteDef = { titel: "Betrag", rechts: true, zelle: (z) => <Betrag cent={z.wertCent} />, summe: (s) => zeigeBetrag(s.wertCent) };
+const ZINS: SpalteDef = { titel: "Zins", rechts: true, zelle: (z) => (z.zinssatz === null ? nichtErfasst : zeigeProzent(z.zinssatz, { stellen: 2 })) };
+
+const einheit = (z: Zeile) => (z.anlage.position.waehrung === "EUR" ? "€" : z.anlage.position.waehrung);
+const istAnleihe = (z: Zeile) => z.anlage.typ.eingabeart === "nennwert_kurs_prozent";
+
+/** Spalten nach dem Namen (und der Bank, die nur „nach Art“ dazukommt). */
+const SPALTEN: Record<Familie, SpalteDef[]> = {
+  wertpapier: [
+    { titel: "Stück", wort: "stueckzahl", rechts: true, zelle: (z) => (z.stueck === null ? nichtErfasst : istAnleihe(z) ? <Zahl wert={z.stueck} einheit={einheit(z)} /> : zeigeZahl(z.stueck, { max: 6 })) },
+    { titel: "Kaufkurs", wort: "kaufkurs", rechts: true, zelle: (z) => <Zahl wert={z.kaufkurs} einheit={istAnleihe(z) ? "%" : "€"} max={4} /> },
+    { titel: "Kurs", wort: "kurs", rechts: true, zelle: (z) => <Zahl wert={z.kurs} einheit={istAnleihe(z) ? "%" : einheit(z)} /> },
+    { titel: "Einstand", wort: "einstand", rechts: true, zelle: (z) => <Betrag cent={z.einstandCent} />, summe: (s) => <Betrag cent={s.einstandCent} /> },
+    { titel: "Wert", rechts: true, zelle: (z) => <Betrag cent={z.wertCent} />, summe: (s) => zeigeBetrag(s.wertCent) },
+    { titel: "Veränderung", wort: "gewinn", rechts: true, zelle: (z) => <Gewinn cent={z.veraenderung?.cent ?? null} />, summe: (s) => <Gewinn cent={s.veraenderung?.cent ?? null} /> },
+    { titel: "in %", rechts: true, zelle: (z) => <Prozent v={z.veraenderung} />, summe: (s) => <Prozent v={s.veraenderung} /> },
+    SEIT_PFLEGE,
+    ANTEIL,
+    STAND,
+  ],
+  festgeld: [
+    { titel: "Laufzeit", wort: "faelligkeit", zelle: (z) => <Faelligkeit z={z} /> },
+    BETRAG,
+    ZINS,
+    { titel: "Zinsen bis Fälligkeit", rechts: true, zelle: (z) => <Betrag cent={z.zinsenBisFaelligkeitCent} /> },
+    ANTEIL,
+    STAND,
+  ],
+  tagesgeld: [BETRAG, ZINS, { titel: "Zinsen pro Jahr", rechts: true, zelle: (z) => <Betrag cent={z.zinsenProJahrCent} /> }, SEIT_PFLEGE, ANTEIL, STAND],
+  betrag: [BETRAG, ANTEIL, STAND],
+};
+
+function Prozent({ v }: { v: Veraenderung | null }) {
+  if (v === null) return nichtErfasst;
+  return <Gewinn cent={v.cent} prozent={v.prozent} />;
+}
+
+/** Eigenes Feld als Spalte (KAN-64): leer bei Anlagen ohne dieses Feld, „nicht erfasst“ ohne Wert. */
+function feldSpalte(f: FeldSpalte, i: number): SpalteDef {
+  return {
+    titel: f.name,
+    schluessel: `feld-${i}`,
+    rechts: f.feldart === "zahl" || f.feldart === "betrag" || f.feldart === "prozent",
+    zelle: (z) => {
+      const feldId = f.feldJeTyp.get(z.anlage.typ.id);
+      if (feldId === undefined) return null;
+      const wert = z.felder.get(feldId) ?? null;
+      return wert === null || wert === "" ? nichtErfasst : feldWertAnzeigen(f.feldart, wert);
+    },
+  };
+}
+
+// ---------------------------------------------------------------- Tabellen und Blöcke
+
+/**
+ * Die Namensspalte bleibt beim seitlichen Blättern stehen, damit man immer sieht, zu welcher Anlage
+ * eine Zahl gehört; die Knöpfe stehen darunter und sind so ohne Blättern erreichbar.
+ */
+const FEST: CSSProperties = {
+  position: "sticky",
+  left: 0,
+  zIndex: 1,
+  background: "var(--mantine-color-body)",
+  minWidth: "12rem",
+  boxShadow: "inset -1px 0 0 var(--mantine-color-gray-3)",
+};
+
+function TabelleAnzeige({ tabelle, aktionen, mitTypSummen, mitBank }: { tabelle: Tabelle; aktionen: Aktionen; mitTypSummen: boolean; mitBank: boolean }) {
+  const spalten = [...(mitBank ? [BANK] : []), ...SPALTEN[tabelle.familie], ...tabelle.felder.map(feldSpalte)];
+  const ausrichtung = (s: SpalteDef) => (s.rechts ? "right" : undefined);
+  const schluessel = (s: SpalteDef) => s.schluessel ?? s.titel;
+
+  return (
+    // Scrollbalken immer sichtbar: so sieht man, dass rechts noch Spalten folgen
+    <Table.ScrollContainer minWidth={0} scrollAreaProps={{ type: "always", offsetScrollbars: "x" }}>
+      <Table fz="md" verticalSpacing="xs">
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th style={FEST}>Name</Table.Th>
+            {spalten.map((s) => (
+              <Table.Th key={schluessel(s)} ta={ausrichtung(s)} style={{ whiteSpace: "nowrap" }}>
+                {s.titel} {s.wort && <Erklaerung wort={s.wort} />}
+              </Table.Th>
+            ))}
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {tabelle.gruppen.map((g) => [
+            <Table.Tr key={`kopf-${g.typ.id}`}>
+              <Table.Td style={{ ...FEST, background: "var(--mantine-color-gray-1)" }}>
+                <Text fw={700}>
+                  {g.typ.name} ({g.summe.anzahl})
+                </Text>
+              </Table.Td>
+              <Table.Td colSpan={spalten.length} bg="var(--mantine-color-gray-1)" />
+            </Table.Tr>,
+            ...g.zeilen.map((z) => (
+              <Table.Tr key={z.anlage.position.id}>
+                <Table.Td style={FEST}>
+                  <Text fw={600} inherit>
+                    {z.anlage.position.name}
+                  </Text>
+                  <Group gap={4} mt={4}>
+                    <Button variant="default" size="compact-md" onClick={() => aktionen.bearbeiten(z.anlage.position.id)}>
+                      Bearbeiten
+                    </Button>
+                    {z.anlage.position.erfassung === "genau" && (
+                      <Button variant="default" size="compact-md" onClick={() => aktionen.buchungen(z.anlage.position.id)}>
+                        Käufe und Verkäufe
+                      </Button>
+                    )}
+                  </Group>
+                </Table.Td>
+                {spalten.map((s) => (
+                  <Table.Td key={schluessel(s)} ta={ausrichtung(s)} style={s.rechts ? { whiteSpace: "nowrap" } : undefined}>
+                    {s.zelle(z)}
+                  </Table.Td>
+                ))}
+              </Table.Tr>
+            )),
+            mitTypSummen && <SummenZeile key={`summe-${g.typ.id}`} titel={`Summe ${g.typ.name}`} summe={g.summe} spalten={spalten} />,
+          ])}
+        </Table.Tbody>
+      </Table>
+    </Table.ScrollContainer>
+  );
+}
+
+function SummenZeile({ titel, summe, spalten }: { titel: string; summe: Summe; spalten: SpalteDef[] }) {
+  const linie = "2px solid var(--mantine-color-gray-5)";
+  return (
+    <Table.Tr>
+      <Table.Td fw={700} style={{ ...FEST, borderTop: linie }}>
+        {titel}
+      </Table.Td>
+      {spalten.map((s) => (
+        <Table.Td key={s.schluessel ?? s.titel} ta={s.rechts ? "right" : undefined} fw={700} style={{ whiteSpace: "nowrap", borderTop: linie }}>
+          {s.summe ? s.summe(summe) : null}
+        </Table.Td>
+      ))}
+    </Table.Tr>
+  );
+}
+
+function BlockAnzeige({ block, aktionen, klein = false }: { block: Block; aktionen: Aktionen; klein?: boolean }) {
+  const gruppen = block.tabellen.reduce((n, t) => n + t.gruppen.length, 0);
+  const s = block.summe;
+  return (
+    <Paper withBorder p={klein ? "sm" : "lg"} style={{ borderLeft: `0.5rem solid ${block.klasse.farbe}` }}>
+      <Group justify="space-between" mb="sm" wrap="wrap">
+        <Title order={klein ? 4 : 3}>{block.klasse.name}</Title>
+        <Text fw={700} size="lg">
+          {zeigeBetrag(s.wertCent)}
+        </Text>
+      </Group>
+      <Stack gap="md">
+        {block.tabellen.map((t) => (
+          <TabelleAnzeige key={t.familie} tabelle={t} aktionen={aktionen} mitTypSummen={gruppen > 1} mitBank={!klein} />
+        ))}
+      </Stack>
+      <Text mt="sm" fw={700}>
+        Summe {block.klasse.name}: {s.einstandCent !== null && <>{zeigeBetrag(s.einstandCent)} → </>}
+        {zeigeBetrag(s.wertCent)}
+        {s.veraenderung !== null && (
+          <>
+            {", "}
+            <Gewinn cent={s.veraenderung.cent} />
+            {s.veraenderung.prozent !== null && (
+              <>
+                {" ("}
+                <Gewinn cent={s.veraenderung.cent} prozent={s.veraenderung.prozent} />)
+              </>
+            )}
+          </>
+        )}
+        {s.anteil !== null && <>, {zeigeProzent(s.anteil)} deines Vermögens</>}
+      </Text>
+      <OhneWert anzahl={s.ohneWert} />
+    </Paper>
+  );
+}
+
+function OhneWert({ anzahl }: { anzahl: number }) {
+  if (anzahl === 0) return null;
+  return (
+    <Text c="dimmed" mt={4}>
+      {anzahl === 1 ? "Eine Anlage fehlt" : `${anzahl} Anlagen fehlen`} in der Summe, weil eine Angabe fehlt.
+    </Text>
+  );
+}
+
+function GesamtAnzeige({ blatt }: { blatt: MeineAnlagenBlatt }) {
+  const g = blatt.gesamt;
+  return (
+    <Paper withBorder p="lg" bg="var(--mantine-color-gray-0)">
+      <Title order={3} mb="xs">
+        Gesamt
+      </Title>
+      <Text size="lg">
+        {g.einstandCent !== null && (
+          <>
+            Einstand {zeigeBetrag(g.einstandCent)} <Erklaerung wort="einstand" /> →{" "}
+          </>
+        )}
+        Wert{" "}
+        <Text span fw={700} inherit>
+          {zeigeBetrag(g.wertCent)}
+        </Text>
+      </Text>
+      {g.veraenderung !== null && (
+        <Text size="lg">
+          Veränderung: <Gewinn cent={g.veraenderung.cent} />
+          {g.veraenderung.prozent !== null && (
+            <>
+              {" ("}
+              <Gewinn cent={g.veraenderung.cent} prozent={g.veraenderung.prozent} />)
+            </>
+          )}{" "}
+          <Erklaerung wort="gewinn" />
+        </Text>
+      )}
+      {blatt.schuldenCent > 0 && (
+        <>
+          <Text size="lg">Schulden: {zeigeBetrag(-blatt.schuldenCent)}</Text>
+          <Text size="lg" fw={700}>
+            Nettovermögen: {zeigeBetrag(blatt.nettoCent)} <Erklaerung wort="nettovermoegen" />
+          </Text>
+        </>
+      )}
+      <OhneWert anzahl={g.ohneWert} />
+    </Paper>
+  );
+}
+
+function BeendetAnzeige({ blatt, aktionen }: { blatt: MeineAnlagenBlatt; aktionen: Aktionen }) {
+  return (
+    <Accordion variant="contained" chevronPosition="left">
+      <Accordion.Item value="beendet">
+        <Accordion.Control>
+          <Text fw={600}>Beendete Anlagen ({blatt.beendet.length})</Text>
+        </Accordion.Control>
+        <Accordion.Panel>
+          <Table fz="md">
+            <Table.Tbody>
+              {blatt.beendet.map((a) => (
+                <Table.Tr key={a.position.id}>
+                  <Table.Td>{a.position.name}</Table.Td>
+                  <Table.Td>{a.typ.name}</Table.Td>
+                  <Table.Td>{a.konto.bank}</Table.Td>
+                  <Table.Td>beendet am {zeigeDatum(a.position.beendet_am!)}</Table.Td>
+                  <Table.Td>
+                    <Group gap="xs" justify="flex-end" wrap="nowrap">
+                      {a.position.erfassung === "genau" && (
+                        <Button variant="light" onClick={() => aktionen.buchungen(a.position.id)}>
+                          Käufe und Verkäufe
+                        </Button>
+                      )}
+                      <Button variant="default" onClick={() => aktionen.bearbeiten(a.position.id)}>
+                        Bearbeiten
+                      </Button>
+                    </Group>
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        </Accordion.Panel>
+      </Accordion.Item>
+    </Accordion>
   );
 }

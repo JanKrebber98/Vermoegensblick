@@ -368,6 +368,14 @@ export const feldWerte = {
     );
     return zeilen.map((z) => ausZeile("feld_wert", schemata.feld_wert, z));
   },
+  /** Werte aller Positionen für Felder außerhalb des Papierkorbs, z. B. für die Spalten in „Meine Anlagen“ (KAN-64). */
+  async alle(): Promise<FeldWert[]> {
+    const zeilen = await db.abfrage(
+      "SELECT fw.position_id, fw.feld_id, fw.wert FROM feld_wert fw JOIN feld_definition fd ON fd.id = fw.feld_id " +
+        "WHERE fd.im_papierkorb = 0 ORDER BY fw.position_id, fd.reihenfolge, fd.id",
+    );
+    return zeilen.map((z) => ausZeile("feld_wert", schemata.feld_wert, z));
+  },
   setzen(fw: FeldWert): Befehl {
     // Parameter fest in der Spaltenreihenfolge des SQL, nicht in der des Objekts (KAN-289)
     const s = schemata.feld_wert;
