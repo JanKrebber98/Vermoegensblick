@@ -118,6 +118,12 @@ describe("Lesen", () => {
     expect(abfrage.mock.calls[0][0]).toContain("im_papierkorb = 0");
   });
 
+  it("Feldwerte aller Positionen ohne Felder im Papierkorb (KAN-64)", async () => {
+    abfrage.mockResolvedValue([{ position_id: 7, feld_id: 2, wert: "0.2" }]);
+    expect(await feldWerte.alle()).toEqual([{ position_id: 7, feld_id: 2, wert: "0.2" }]);
+    expect(abfrage.mock.calls[0][0]).toContain("fd.im_papierkorb = 0");
+  });
+
   it("Wertstände und Buchungen nach Datum und id, wie der Rechenkern es erwartet", () => {
     expect(wertstaende.abfrageBefehl({ wo: { position_id: 2 } }).sql).toMatch(/WHERE position_id = \? ORDER BY datum, id$/);
     expect(buchungen.abfrageBefehl().sql).toMatch(/ORDER BY datum, id$/);
