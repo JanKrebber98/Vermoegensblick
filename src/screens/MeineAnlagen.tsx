@@ -1,6 +1,6 @@
 // Reiter „Meine Anlagen“ (KAN-55): alles auf einem Blatt wie auf der Skizze, umschaltbar nach Art oder
 // nach Bank (KAN-63). Von hier aus: „Neue Anlage anlegen“ (KAN-27), „Bearbeiten“ (KAN-28) und im genauen
-// Weg „Käufe und Verkäufe“ (KAN-30). Gerechnet wird in `lib/meineAnlagen.ts`.
+// Weg „Käufe und Verkäufe“ (KAN-30), „Verlauf“ je Anlage und Konto (KAN-177). Gerechnet wird in `lib/meineAnlagen.ts`.
 import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import { Accordion, Alert, Badge, Box, Button, Group, Paper, SegmentedControl, Stack, Table, Text, Title } from "@mantine/core";
 import { useVerlauf } from "../lib/daten/aenderungen";
@@ -23,6 +23,7 @@ import {
 import { zeigeBetrag, zeigeDatum, zeigeProzent, zeigeZahl } from "../lib/rechnen/anzeige";
 import type { Dezimal } from "../lib/rechnen/dezimal";
 import { heuteIso } from "../lib/rechnen/eingabe";
+import type { Auswahl } from "../lib/verlauf";
 import { Erklaerung } from "../komponenten/Erklaerung";
 import { AnlageBearbeiten } from "./AnlageBearbeiten";
 import { Buchungen } from "./Buchungen";
@@ -34,10 +35,18 @@ type Ansicht = { art: "liste" } | { art: "neu" } | { art: "buchungen"; positionI
 interface Aktionen {
   bearbeiten: (positionId: number) => void;
   buchungen: (positionId: number) => void;
+  /** Verlaufskurve der Anlage oder des Kontos (KAN-177) */
+  verlauf: (auswahl: Auswahl) => void;
 }
 
-/** `startNeu`: gleich mit „Neue Anlage anlegen“ beginnen (aus der leeren Übersicht, KAN-173). */
-export function MeineAnlagen({ startNeu = false }: { startNeu?: boolean }) {
+interface Props {
+  /** Gleich mit „Neue Anlage anlegen“ beginnen (aus der leeren Übersicht, KAN-173) */
+  startNeu?: boolean;
+  /** Zum Reiter „Verlauf“ mit dieser Kurve */
+  verlaufZeigen: (auswahl: Auswahl) => void;
+}
+
+export function MeineAnlagen({ startNeu = false, verlaufZeigen }: Props) {
   const { stand } = useVerlauf();
   const [ansicht, setAnsicht] = useState<Ansicht>({ art: startNeu ? "neu" : "liste" });
   const [blatt, setBlatt] = useState<MeineAnlagenBlatt | null>(null);
@@ -80,6 +89,7 @@ export function MeineAnlagen({ startNeu = false }: { startNeu?: boolean }) {
   const aktionen: Aktionen = {
     bearbeiten: (positionId) => setAnsicht({ art: "bearbeiten", positionId }),
     buchungen: (positionId) => setAnsicht({ art: "buchungen", positionId }),
+    verlauf: verlaufZeigen,
   };
   const leer = blatt !== null && blatt.konten.length === 0 && blatt.beendet.length === 0;
 
@@ -146,6 +156,11 @@ export function MeineAnlagen({ startNeu = false }: { startNeu?: boolean }) {
                 </Accordion.Control>
                 <Accordion.Panel>
                   <Stack>
+                    <Group>
+                      <Button variant="default" onClick={() => aktionen.verlauf({ art: "konto", kontoId: k.konto.id })}>
+                        Verlauf dieses Kontos
+                      </Button>
+                    </Group>
                     {k.bloecke.map((b) => (
                       <BlockAnzeige key={b.klasse.id} block={b} aktionen={aktionen} klein />
                     ))}
@@ -357,6 +372,9 @@ function TabelleAnzeige({ tabelle, aktionen, mitTypSummen, mitBank }: { tabelle:
                     <Button variant="default" size="compact-md" onClick={() => aktionen.bearbeiten(z.anlage.position.id)}>
                       Bearbeiten
                     </Button>
+                    <Button variant="default" size="compact-md" onClick={() => aktionen.verlauf({ art: "position", positionId: z.anlage.position.id })}>
+                      Verlauf
+                    </Button>
                     {z.anlage.position.erfassung === "genau" && (
                       <Button variant="default" size="compact-md" onClick={() => aktionen.buchungen(z.anlage.position.id)}>
                         Käufe und Verkäufe
@@ -510,6 +528,9 @@ function BeendetAnzeige({ blatt, aktionen }: { blatt: MeineAnlagenBlatt; aktione
                       )}
                       <Button variant="default" onClick={() => aktionen.bearbeiten(a.position.id)}>
                         Bearbeiten
+                      </Button>
+                      <Button variant="default" onClick={() => aktionen.verlauf({ art: "position", positionId: a.position.id })}>
+                        Verlauf
                       </Button>
                     </Group>
                   </Table.Td>

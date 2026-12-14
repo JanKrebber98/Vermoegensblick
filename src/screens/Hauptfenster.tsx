@@ -3,6 +3,7 @@ import { Alert, AppShell, Button, Group, NavLink, ScrollArea, Stack, Text, Title
 import { useElementSize, useIdle } from "@mantine/hooks";
 import { MeineAnlagen } from "./MeineAnlagen";
 import { Uebersicht } from "./Uebersicht";
+import { Verlauf } from "./Verlauf";
 import { WerteAktualisieren } from "./WerteAktualisieren";
 import { EINSTELLUNGS_SEITEN, Einstellungen, type EinstellungsSeite } from "./Einstellungen";
 import { CODE_BESTAETIGT, einstellungLesen } from "../lib/einstellungen";
@@ -11,6 +12,7 @@ import { gedaechtnisLeeren } from "../lib/daten/aktualisieren";
 import { fehlertext } from "../lib/db";
 import { useSchriftgroesse } from "../lib/schrift";
 import { Erklaerung } from "../komponenten/Erklaerung";
+import { type Auswahl, auswahlText } from "../lib/verlauf";
 
 const REITER = [
   { id: "uebersicht", name: "Übersicht" },
@@ -21,8 +23,11 @@ const REITER = [
 type ReiterId = (typeof REITER)[number]["id"];
 
 /** Was rechts angezeigt wird: einer der vier Reiter, eine Einstellungs-Unterseite oder der Werte-Assistent. */
-/** `neu`: „Meine Anlagen“ gleich mit „Neue Anlage anlegen“ öffnen (Knopf in der leeren Übersicht). */
-type Ansicht = { reiter: ReiterId; neu?: boolean } | { einstellung: EinstellungsSeite } | { aktualisieren: { zurueck: ReiterId } };
+/**
+ * `neu`: „Meine Anlagen“ gleich mit „Neue Anlage anlegen“ öffnen (Knopf in der leeren Übersicht).
+ * `verlauf`: „Verlauf“ gleich mit dieser Kurve öffnen (Knopf „Verlauf“ in „Meine Anlagen“, KAN-177).
+ */
+type Ansicht = { reiter: ReiterId; neu?: boolean; verlauf?: Auswahl } | { einstellung: EinstellungsSeite } | { aktualisieren: { zurueck: ReiterId } };
 
 /**
  * Gemessene Höhe der Kopfleiste (px, +1 für die Linie unten) als rem. Mantine rechnet auch „90px“
@@ -204,7 +209,13 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
           ) : "einstellung" in ansicht ? (
             <Einstellungen seite={ansicht.einstellung} codeGeaendert={codePruefen} />
           ) : ansicht.reiter === "anlagen" ? (
-            <MeineAnlagen key={ansicht.neu ? "neu" : "liste"} startNeu={ansicht.neu === true} />
+            <MeineAnlagen
+              key={ansicht.neu ? "neu" : "liste"}
+              startNeu={ansicht.neu === true}
+              verlaufZeigen={(auswahl) => setAnsicht({ reiter: "verlauf", verlauf: auswahl })}
+            />
+          ) : ansicht.reiter === "verlauf" ? (
+            <Verlauf key={ansicht.verlauf ? auswahlText(ansicht.verlauf) : "gesamt"} start={ansicht.verlauf} schriftPx={schrift.px} />
           ) : ansicht.reiter === "uebersicht" ? (
             <Uebersicht neueAnlage={() => setAnsicht({ reiter: "anlagen", neu: true })} aktualisieren={assistentOeffnen} />
           ) : (
