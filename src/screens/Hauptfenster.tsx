@@ -4,6 +4,7 @@ import { useElementSize, useIdle } from "@mantine/hooks";
 import { MeineAnlagen } from "./MeineAnlagen";
 import { Uebersicht } from "./Uebersicht";
 import { Verlauf } from "./Verlauf";
+import { Rebalancing } from "./Rebalancing";
 import { WerteAktualisieren } from "./WerteAktualisieren";
 import { EINSTELLUNGS_SEITEN, Einstellungen, type EinstellungsSeite } from "./Einstellungen";
 import { CODE_BESTAETIGT, einstellungLesen } from "../lib/einstellungen";
@@ -11,7 +12,6 @@ import { NichtZuruecknehmbar, rueckgaengig, useVerlauf, verlaufLeeren } from "..
 import { gedaechtnisLeeren } from "../lib/daten/aktualisieren";
 import { fehlertext } from "../lib/db";
 import { useSchriftgroesse } from "../lib/schrift";
-import { Erklaerung } from "../komponenten/Erklaerung";
 import { type Auswahl, auswahlText } from "../lib/verlauf";
 
 const REITER = [
@@ -98,7 +98,6 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
   const assistentOeffnen = () => setAnsicht({ aktualisieren: { zurueck: "reiter" in ansicht ? ansicht.reiter : "uebersicht" } });
   const inEinstellungen = "einstellung" in ansicht;
   const imAssistenten = "aktualisieren" in ansicht;
-  const reiter = "reiter" in ansicht ? REITER.find((r) => r.id === ansicht.reiter) : undefined;
 
   return (
     <AppShell header={{ height: kopf.height ? kopfHoehe(kopf.height) : 80 }} navbar={{ width: 260, breakpoint: 0 }} padding="lg">
@@ -219,12 +218,7 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
           ) : ansicht.reiter === "uebersicht" ? (
             <Uebersicht neueAnlage={() => setAnsicht({ reiter: "anlagen", neu: true })} aktualisieren={assistentOeffnen} />
           ) : (
-            <Stack>
-              <Title order={2}>
-                {reiter?.name} {reiter?.id === "rebalancing" && <Erklaerung wort="rebalancing" />}
-              </Title>
-              <Text c="dimmed">Dieser Bereich kommt mit einer der nächsten Versionen.</Text>
-            </Stack>
+            <Rebalancing />
           )}
         </Stack>
       </AppShell.Main>
