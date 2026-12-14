@@ -25,7 +25,8 @@ import { zeigeBetrag, zeigeDatum, zeigeProzent, zeigeZahl } from "../lib/rechnen
 import type { Dezimal } from "../lib/rechnen/dezimal";
 import { heuteIso } from "../lib/rechnen/eingabe";
 import type { Auswahl } from "../lib/verlauf";
-import { grenzen, kurzName } from "../lib/zeitraum";
+import { vergleichBerechnen, type VergleichZeile } from "../lib/vergleich";
+import { grenzen, kurzName, verschieben } from "../lib/zeitraum";
 import { useZeitraum, ZeitraumLeiste } from "../komponenten/Zeitraum";
 import { Erklaerung } from "../komponenten/Erklaerung";
 import { AnlageBearbeiten } from "./AnlageBearbeiten";
@@ -72,6 +73,12 @@ export function MeineAnlagen({ startNeu = false, verlaufZeigen }: Props) {
     () => (daten && periode ? blattBerechnen({ ...daten, heute, zeitraum: grenzen(periode, heute) }) : null),
     [daten, periode, heute],
   );
+  // Derselbe Rechenweg für den Zeitraum davor: Vergleich „Wie lief 2026 im Vergleich zu 2025?“ (KAN-58)
+  const vergleich = useMemo<VergleichZeile[] | null>(() => {
+    if (!daten || !periode || !blatt) return null;
+    const davor = blattBerechnen({ ...daten, heute, zeitraum: grenzen(verschieben(periode, -1), heute) });
+    return vergleichBerechnen(blatt, davor, kontoName);
+  }, [daten, periode, heute, blatt]);
   const fruehestes = useMemo(
     () => (daten ? ([...daten.anlagen.flatMap((a) => [...a.staende, ...a.buchungen].map((x) => x.datum))].sort()[0] ?? null) : null),
     [daten],
@@ -193,6 +200,10 @@ export function MeineAnlagen({ startNeu = false, verlaufZeigen }: Props) {
           </Accordion>
           <GesamtAnzeige blatt={blatt} />
         </>
+      )}
+
+      {vergleich && periode && blatt && blatt.konten.length > 0 && (
+        <VergleichAnzeige zeilen={vergleich} jetzt={kurzName(periode)} davor={kurzName(verschieben(periode, -1))} laufend={grenzen(periode, heute).laufend} />
       )}
 
       {blatt && blatt.beendet.length > 0 && <BeendetAnzeige blatt={blatt} aktionen={aktionen} />}
@@ -586,6 +597,79 @@ function GesamtAnzeige({ blatt }: { blatt: MeineAnlagenBlatt }) {
         </>
       )}
       <OhneWert anzahl={g.ohneWert} />
+    </Paper>
+  );
+}
+
+/** Gegenüberstellung mit dem Zeitraum davor (KAN-58), je Zelle Veränderung in € und %. */
+function VergleichAnzeige({ zeilen, jetzt, davor, laufend }: { zeilen: VergleichZeile[]; jetzt: string; davor: string; laufend: boolean }) {
+  const zelle = (v: VergleichZeile["jetzt"]) =>
+    v === null ? (
+      nichtErfasst
+    ) : (
+      <>
+        <span style={{ whiteSpace: "nowrap" }}>
+          <Gewinn cent={v.cent} />
+        </span>
+        {v.prozent !== null && (
+          <>
+            {" "}
+            <span style={{ whiteSpace: "nowrap" }}>
+              (<Gewinn cent={v.cent} prozent={v.prozent} />)
+            </span>
+          </>
+        )}
+      </>
+    );
+  const abschnitt = (titel: string, art: VergleichZeile["art"]) => {
+    const z = zeilen.filter((x) => x.art === art);
+    if (z.length === 0) return null;
+    return [
+      <Table.Tr key={`kopf-${art}`}>
+        <Table.Td colSpan={3} pt="md">
+          <Text fw={700}>{titel}</Text>
+        </Table.Td>
+      </Table.Tr>,
+      ...z.map((x) => (
+        <Table.Tr key={`${art}-${x.id}`}>
+          <Table.Td>{x.name}</Table.Td>
+          <Table.Td ta="right">{zelle(x.jetzt)}</Table.Td>
+          <Table.Td ta="right">{zelle(x.davor)}</Table.Td>
+        </Table.Tr>
+      )),
+    ];
+  };
+  const gesamt = zeilen.find((x) => x.art === "gesamt")!;
+  return (
+    <Paper withBorder p="lg">
+      <Title order={3} mb={4}>
+        Wie lief {jetzt} im Vergleich zu {davor}?
+      </Title>
+      <Text c="dimmed">
+        Veränderung im Zeitraum, Ein- und Auszahlungen herausgerechnet <Erklaerung wort="veraenderung" />
+      </Text>
+      {laufend && <Text c="dimmed">{jetzt} läuft noch: gezählt bis heute.</Text>}
+      <Box mb="sm" />
+      <Table.ScrollContainer minWidth={300} scrollAreaProps={{ type: "always", offsetScrollbars: "x" }}>
+        <Table fz="md" verticalSpacing="xs">
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th />
+              <Table.Th ta="right">{jetzt}</Table.Th>
+              <Table.Th ta="right">{davor}</Table.Th>
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            <Table.Tr>
+              <Table.Td fw={700}>Gesamt</Table.Td>
+              <Table.Td ta="right" fw={700}>{zelle(gesamt.jetzt)}</Table.Td>
+              <Table.Td ta="right" fw={700}>{zelle(gesamt.davor)}</Table.Td>
+            </Table.Tr>
+            {abschnitt("Je Art", "klasse")}
+            {abschnitt("Je Bank", "konto")}
+          </Table.Tbody>
+        </Table>
+      </Table.ScrollContainer>
     </Paper>
   );
 }

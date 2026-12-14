@@ -130,6 +130,8 @@ export interface KontoGruppe {
   /** Vermögen minus Schulden dieses Kontos */
   nettoCent: number;
   ohneWert: number;
+  /** Summe über das Vermögen dieses Kontos (ohne Schulden), u. a. für den Vergleich (KAN-58) */
+  summe: Summe;
   bloecke: Block[];
 }
 
@@ -390,6 +392,11 @@ export function blattBerechnen({ anlagen, klassen, typen, felder, feldWerte, ert
       anzahlJeTyp,
       nettoCent: netto,
       ohneWert: bloecke.reduce((s, b) => s + b.summe.ohneWert, 0),
+      summe: summieren(
+        z.filter((x) => !istSchuld(x.anlage)),
+        vermoegen,
+        false,
+      ),
       bloecke,
     };
   });

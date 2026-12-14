@@ -116,6 +116,16 @@ export function verlaufBerechnen(anlagen: readonly VerlaufAnlage[], auswahl: Aus
   });
 }
 
+/**
+ * Zweite Kurve „ein Jahr früher“ (KAN-58/184): zu jedem Punkt der Punkt ein Jahr davor (je Monat
+ * 12 Punkte zurück, je Jahr einer). Die Punkte liegen lückenlos hintereinander; vor dem ersten
+ * Wertstand gibt es keinen: `null` = nicht erfasst.
+ */
+export function mitVorjahr(punkte: readonly Punkt[], raster: Raster): (Punkt & { vorjahr: Punkt | null })[] {
+  const abstand = raster === "jahr" ? 1 : 12;
+  return punkte.map((p, i) => ({ ...p, vorjahr: punkte[i - abstand] ?? null }));
+}
+
 /** Für Auswahlliste und Sprung aus „Meine Anlagen“: Auswahl ↔ Text („gesamt“, „konto-3“, „position-7“). */
 export function auswahlText(a: Auswahl): string {
   return a.art === "gesamt" ? "gesamt" : a.art === "konto" ? `konto-${a.kontoId}` : `position-${a.positionId}`;

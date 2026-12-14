@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AnlageDaten } from "./aktualisieren";
 import type { Position, WertstandZeile } from "./daten/tabellen";
 import type { Eingabeart } from "./rechnen/wert";
-import { auswahlAusText, auswahlText, verlaufBerechnen, type VerlaufAnlage, zeitraeume } from "./verlauf";
+import { auswahlAusText, auswahlText, mitVorjahr, verlaufBerechnen, type VerlaufAnlage, zeitraeume } from "./verlauf";
 
 const HEUTE = "2026-12-14";
 
@@ -138,5 +138,32 @@ describe("Verlauf berechnen (KAN-174, KAN-176)", () => {
       expect(auswahlAusText(auswahlText(a))).toEqual(a);
     }
     expect(auswahlAusText("unsinn")).toEqual({ art: "gesamt" });
+  });
+});
+
+describe("Zweite Kurve: ein Jahr früher (KAN-184)", () => {
+  const a = anlage([
+    { datum: "2025-10-31", betrag: 10_000 },
+    { datum: "2025-11-30", betrag: 11_000 },
+    { datum: "2026-11-30", betrag: 15_000 },
+  ]);
+
+  it("je Monat: derselbe Monat im Vorjahr, davor nicht erfasst", () => {
+    const v = mitVorjahr(verlaufBerechnen([a], { art: "gesamt" }, "monat", HEUTE), "monat");
+    expect(v.length).toBe(15); // Okt. 2025 bis Dez. 2026
+    expect(v.slice(0, 12).every((p) => p.vorjahr === null)).toBe(true);
+    expect(v.slice(12).map((p) => [p.name, p.cent, p.vorjahr?.name, p.vorjahr?.cent])).toEqual([
+      ["Okt. 2026", 11_000, "Okt. 2025", 10_000],
+      ["Nov. 2026", 15_000, "Nov. 2025", 11_000],
+      ["Dez. 2026", 15_000, "Dez. 2025", 11_000],
+    ]);
+  });
+
+  it("je Jahr: das Jahr davor", () => {
+    const v = mitVorjahr(verlaufBerechnen([a], { art: "gesamt" }, "jahr", HEUTE), "jahr");
+    expect(v.map((p) => [p.name, p.vorjahr?.name ?? null, p.vorjahr?.cent ?? null])).toEqual([
+      ["2025", null, null],
+      ["2026", "2025", 11_000],
+    ]);
   });
 });

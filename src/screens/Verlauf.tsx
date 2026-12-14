@@ -2,7 +2,7 @@
 // Jahr oder Monat. Gerechnet wird in `lib/verlauf.ts`.
 import { useEffect, useMemo, useState } from "react";
 import { LineChart } from "@mantine/charts";
-import { Alert, Group, Paper, SegmentedControl, Select, Stack, Table, Text, Title } from "@mantine/core";
+import { Alert, Checkbox, Group, Paper, SegmentedControl, Select, Stack, Table, Text, Title } from "@mantine/core";
 import { useVerlauf } from "../lib/daten/aenderungen";
 import { kontoName } from "../lib/daten/konten";
 import { verlaufLaden } from "../lib/daten/verlauf";
@@ -10,7 +10,7 @@ import { rasterLesen, rasterMerken } from "../lib/daten/zeitraum";
 import { fehlertext } from "../lib/db";
 import { zeigeBetrag, zeigeDatum, zeigeZahl } from "../lib/rechnen/anzeige";
 import { heuteIso } from "../lib/rechnen/eingabe";
-import { type Auswahl, auswahlAusText, auswahlText, type Punkt, type Raster, verlaufBerechnen, type VerlaufAnlage } from "../lib/verlauf";
+import { type Auswahl, auswahlAusText, auswahlText, mitVorjahr, type Punkt, type Raster, verlaufBerechnen, type VerlaufAnlage } from "../lib/verlauf";
 
 interface Props {
   /** Womit der Reiter beginnt, z. B. nach „Verlauf“ in „Meine Anlagen“ (KAN-177) */
@@ -44,6 +44,8 @@ export function Verlauf({ start, schriftPx }: Props) {
   const [fehler, setFehler] = useState<string | null>(null);
   const [auswahl, setAuswahl] = useState<Auswahl>(start ?? { art: "gesamt" });
   const [raster, setRaster] = useState<Raster | null>(null);
+  // Zweite Kurve „ein Jahr früher“ (KAN-184): nur auf Wunsch, damit die Kurve sonst einfach bleibt
+  const [vorjahrZeigen, setVorjahrZeigen] = useState(false);
   const heute = heuteIso();
 
   useEffect(() => {
@@ -88,7 +90,8 @@ export function Verlauf({ start, schriftPx }: Props) {
   if (fehler) return <Alert color="red">Der Verlauf ließ sich nicht laden: {fehler}</Alert>;
   if (!anlagen || !raster || !punkte) return null;
 
-  const daten = punkte.map((p) => ({ ...p, wert: p.cent / 100 }));
+  const daten = mitVorjahr(punkte, raster).map((p) => ({ ...p, wert: p.cent / 100, vorjahrWert: p.vorjahr === null ? null : p.vorjahr.cent / 100 }));
+  const mitZweiter = vorjahrZeigen && daten.some((p) => p.vorjahr !== null);
 
   return (
     <Stack gap="lg">
@@ -115,6 +118,15 @@ export function Verlauf({ start, schriftPx }: Props) {
           ]}
           aria-label="Ein Punkt je Jahr oder je Monat"
         />
+        {punkte.length > 0 && (
+          <Checkbox
+            size="md"
+            label="Ein Jahr früher als zweite Kurve"
+            checked={vorjahrZeigen}
+            onChange={(e) => setVorjahrZeigen(e.currentTarget.checked)}
+            style={{ alignSelf: "center" }}
+          />
+        )}
       </Group>
 
       {punkte.length === 0 ? (
@@ -131,7 +143,13 @@ export function Verlauf({ start, schriftPx }: Props) {
               h={360}
               data={daten}
               dataKey="name"
-              series={[{ name: "wert", label: "Wert", color: "indigo.7" }]}
+              series={[
+                { name: "wert", label: "Wert", color: "indigo.7" },
+                ...(mitZweiter ? [{ name: "vorjahrWert", label: "Ein Jahr früher", color: "orange.9", strokeDasharray: "8 5" }] : []),
+              ]}
+              withLegend={mitZweiter}
+              // Erst „Wert“, dann „Ein Jahr früher“ (Recharts sortiert sonst nach dem Alphabet)
+              legendProps={{ verticalAlign: "bottom", itemSorter: (e) => (e.dataKey === "wert" ? 0 : 1) }}
               curveType="linear"
               withDots
               dotProps={{ r: 5 }}
@@ -141,8 +159,8 @@ export function Verlauf({ start, schriftPx }: Props) {
               yAxisProps={{ width: achsenBreite(punkte, schriftPx) }}
               tooltipProps={{
                 content: ({ payload }) => {
-                  const p = payload?.[0]?.payload as (Punkt & { wert: number }) | undefined;
-                  return p ? <PunktInfo p={p} /> : null;
+                  const p = payload?.[0]?.payload as (Punkt & { vorjahr: Punkt | null }) | undefined;
+                  return p ? <PunktInfo p={p} vorjahr={mitZweiter ? p.vorjahr : undefined} /> : null;
                 },
               }}
               aria-label={`Verlauf von ${titel}`}
@@ -157,10 +175,11 @@ export function Verlauf({ start, schriftPx }: Props) {
                   <Table.Th>Stichtag</Table.Th>
                   <Table.Th ta="right">Wert</Table.Th>
                   <Table.Th>Hinweis</Table.Th>
+                  {mitZweiter && <Table.Th ta="right">Ein Jahr früher</Table.Th>}
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
-                {[...punkte].reverse().map((p) => (
+                {[...daten].reverse().map((p) => (
                   <Table.Tr key={p.anfang}>
                     <Table.Td fw={600}>{p.name}</Table.Td>
                     <Table.Td>{p.laufend ? `heute, ${zeigeDatum(p.stichtag)}` : zeigeDatum(p.stichtag)}</Table.Td>
@@ -170,6 +189,17 @@ export function Verlauf({ start, schriftPx }: Props) {
                     <Table.Td>
                       <Hinweis p={p} />
                     </Table.Td>
+                    {mitZweiter && (
+                      <Table.Td ta="right" style={{ whiteSpace: "nowrap" }}>
+                        {p.vorjahr === null ? (
+                          <Text span c="dimmed" inherit>
+                            nicht erfasst
+                          </Text>
+                        ) : (
+                          zeigeBetrag(p.vorjahr.cent)
+                        )}
+                      </Table.Td>
+                    )}
                   </Table.Tr>
                 ))}
               </Table.Tbody>
@@ -195,13 +225,18 @@ function Hinweis({ p }: { p: Punkt }) {
 }
 
 /** Tooltip: Zeitraum, Wert und bei Lücken „Stand vom …“ (KAN-176). */
-function PunktInfo({ p }: { p: Punkt }) {
+function PunktInfo({ p, vorjahr }: { p: Punkt; vorjahr?: Punkt | null }) {
   return (
     <Paper withBorder shadow="md" p="sm">
       <Text fw={700}>{p.name}</Text>
       <Text>{zeigeBetrag(p.cent)}</Text>
       <Text c="dimmed">{p.laufend ? `heute, ${zeigeDatum(p.stichtag)}` : `am ${zeigeDatum(p.stichtag)}`}</Text>
       <Hinweis p={p} />
+      {vorjahr !== undefined && (
+        <Text mt={4}>
+          Ein Jahr früher{vorjahr ? ` (${vorjahr.name})` : ""}: {vorjahr === null ? "nicht erfasst" : zeigeBetrag(vorjahr.cent)}
+        </Text>
+      )}
     </Paper>
   );
 }
