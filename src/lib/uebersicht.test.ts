@@ -156,7 +156,7 @@ describe("Übersicht: Veränderung (KAN-169)", () => {
 });
 
 describe("Übersicht: Hinweise (KAN-172, KAN-185, KAN-187)", () => {
-  const festgeld = (faellig_am: string, p: Partial<Position> = {}) => betrag(FESTGELD, 1_000_000, { faellig_am, ...p }, "betrag_zins_laufzeit");
+  const festgeld = (faellig_am: string, p: Partial<Position> & { bank?: string } = {}) => betrag(FESTGELD, 1_000_000, { faellig_am, ...p }, "betrag_zins_laufzeit");
 
   it("Festgeld: fällig, in 30 Tagen fällig, später nicht; beendet nie", () => {
     const u = uebersichtBerechnen(
@@ -174,6 +174,31 @@ describe("Übersicht: Hinweise (KAN-172, KAN-185, KAN-187)", () => {
       ["festgeld_faellig", "überfällig"],
       ["festgeld_faellig", "heute"],
       ["festgeld_bald", "in 30 Tagen"],
+    ]);
+  });
+
+  it("Hinweis mit Name, Bank, Datum, Betrag und Endbetrag (KAN-59); ohne Zinssatz kein Endbetrag", () => {
+    const u = uebersichtBerechnen(
+      [
+        festgeld("2027-01-01", { name: "Festgeld 1 Jahr", bank: "Sparkasse", zinssatz: "3", beginn: "2026-01-01" }),
+        festgeld("2026-12-01", { name: "ohne Zins", bank: "Volksbank" }),
+      ],
+      HEUTE,
+      "2026-12-01",
+    );
+    expect(u.hinweise).toEqual([
+      { art: "festgeld_faellig", positionId: expect.any(Number), name: "ohne Zins", bank: "Volksbank", faelligAm: "2026-12-01", betragCent: 1_000_000, endbetragCent: null },
+      {
+        art: "festgeld_bald",
+        tage: 18,
+        positionId: expect.any(Number),
+        name: "Festgeld 1 Jahr",
+        bank: "Sparkasse",
+        faelligAm: "2027-01-01",
+        betragCent: 1_000_000,
+        // 10.000 € + 3 % für 365 Tage
+        endbetragCent: 1_030_000,
+      },
     ]);
   });
 

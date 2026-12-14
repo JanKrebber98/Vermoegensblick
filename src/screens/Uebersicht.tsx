@@ -7,7 +7,7 @@ import { uebersichtLaden } from "../lib/daten/uebersicht";
 import { fehlertext } from "../lib/db";
 import { zeigeBetrag, zeigeDatum, zeigeProzent } from "../lib/rechnen/anzeige";
 import { heuteIso } from "../lib/rechnen/eingabe";
-import { type Hinweis, type Uebersicht as Daten, uebersichtBerechnen, type Veraenderung } from "../lib/uebersicht";
+import { type FestgeldHinweis, type Hinweis, type Uebersicht as Daten, uebersichtBerechnen, type Veraenderung } from "../lib/uebersicht";
 import { Erklaerung } from "../komponenten/Erklaerung";
 
 interface Props {
@@ -141,24 +141,40 @@ function hinweisSchluessel(h: Hinweis): string {
   return h.art === "festgeld_faellig" || h.art === "festgeld_bald" ? `${h.art}-${h.positionId}` : h.art === "einlagensicherung" ? `${h.art}-${h.bank}` : h.art;
 }
 
+/** „Angelegt: 30.000,00 €, mit Zinsen 30.900,00 €.“ (KAN-59) */
+function FestgeldBetrag({ h }: { h: FestgeldHinweis }) {
+  if (h.betragCent === null) return null;
+  return (
+    <>
+      Angelegt: {zeigeBetrag(h.betragCent)}
+      {h.endbetragCent !== null && <>, mit Zinsen {zeigeBetrag(h.endbetragCent)}</>}.
+    </>
+  );
+}
+
 function HinweisAnzeige({ h, aktualisieren }: { h: Hinweis; aktualisieren: () => void }) {
   switch (h.art) {
     case "festgeld_faellig":
       return (
-        <Alert color="red" title={`Festgeld „${h.name}“ ist fällig`}>
+        <Alert color="red" title={`Festgeld „${h.name}“ bei „${h.bank}“ ist fällig`}>
           <Stack gap="sm" align="flex-start">
             <Text>
-              Es war am {zeigeDatum(h.faelligAm)} fällig. Trag unter „Werte aktualisieren“ ein, ob es ausgezahlt, umgebucht oder verlängert wurde.
+              Es war am {zeigeDatum(h.faelligAm)} fällig. <FestgeldBetrag h={h} />
             </Text>
+            <Text>Trag unter „Werte aktualisieren“ ein, ob es ausgezahlt, umgebucht oder verlängert wurde.</Text>
             <Button onClick={aktualisieren}>Werte aktualisieren</Button>
           </Stack>
         </Alert>
       );
     case "festgeld_bald":
       return (
-        <Alert color="yellow" title={`Festgeld „${h.name}“ wird bald fällig`}>
-          Es wird am {zeigeDatum(h.faelligAm)} fällig, in {h.tage === 1 ? "einem Tag" : `${h.tage} Tagen`}. Überleg dir, ob du es verlängern möchtest.{" "}
-          <Erklaerung wort="faelligkeit" />
+        <Alert color="yellow" title={`Festgeld „${h.name}“ bei „${h.bank}“ wird bald fällig`}>
+          <Text inherit>
+            Es wird am {zeigeDatum(h.faelligAm)} fällig, in {h.tage === 1 ? "einem Tag" : `${h.tage} Tagen`}. <FestgeldBetrag h={h} />
+          </Text>
+          <Text inherit>
+            Überleg dir, ob du es verlängern möchtest. <Erklaerung wort="faelligkeit" />
+          </Text>
         </Alert>
       );
     case "aktualisierung":

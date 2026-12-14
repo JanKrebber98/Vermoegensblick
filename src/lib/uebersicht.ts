@@ -5,7 +5,7 @@ import type { Klasse } from "./daten/tabellen";
 import { Big, centZuEuro, type Dezimal, euroZuCent } from "./rechnen/dezimal";
 import { nachGruppe } from "./rechnen/gruppen";
 import { type PositionDaten, seitLetzterPflege, veraenderungImZeitraum, wertZum } from "./rechnen/veraenderung";
-import { tageZwischen } from "./rechnen/zinsen";
+import { festgeldZinsen, tageZwischen } from "./rechnen/zinsen";
 
 export type KlasseInfo = Pick<Klasse, "id" | "name" | "farbe" | "reihenfolge" | "zaehlt_als">;
 
@@ -27,9 +27,21 @@ export interface Kachel {
   anteil: Dezimal | null;
 }
 
+/** Was ein Fälligkeits-Hinweis zeigt (KAN-59): Name, Bank, Datum, Betrag und was zurückkommt. */
+export interface FestgeldHinweis {
+  positionId: number;
+  name: string;
+  bank: string;
+  faelligAm: string;
+  /** Angelegter Betrag; `null` = nicht erfasst */
+  betragCent: number | null;
+  /** Betrag + Zinsen bis Fälligkeit; ohne Zinssatz oder Beginn `null` */
+  endbetragCent: number | null;
+}
+
 export type Hinweis =
-  | { art: "festgeld_faellig"; positionId: number; name: string; faelligAm: string }
-  | { art: "festgeld_bald"; positionId: number; name: string; faelligAm: string; tage: number }
+  | ({ art: "festgeld_faellig" } & FestgeldHinweis)
+  | ({ art: "festgeld_bald"; tage: number } & FestgeldHinweis)
   | { art: "aktualisierung"; seit: string; tage: number }
   | { art: "einlagensicherung"; bank: string; cent: number };
 
@@ -173,8 +185,20 @@ function hinweiseBerechnen(
     const f = a.position.faellig_am;
     if (a.typ.eingabeart !== "betrag_zins_laufzeit" || f === null) continue;
     const tage = tageZwischen(heute, f);
-    if (tage <= 0) faellig.push({ art: "festgeld_faellig", positionId: a.position.id, name: a.position.name, faelligAm: f });
-    else if (tage <= FAELLIG_VORLAUF_TAGE) bald.push({ art: "festgeld_bald", positionId: a.position.id, name: a.position.name, faelligAm: f, tage });
+    if (tage > FAELLIG_VORLAUF_TAGE) continue;
+    const w = wertZum(positionDaten(a), heute);
+    const betrag = w.erfasst ? w.euro : null;
+    const z = betrag === null ? null : festgeldZinsen({ betrag, zinssatz: a.position.zinssatz, beginn: a.position.beginn, faelligAm: f }, heute);
+    const info: FestgeldHinweis = {
+      positionId: a.position.id,
+      name: a.position.name,
+      bank: a.konto.bank,
+      faelligAm: f,
+      betragCent: betrag === null ? null : euroZuCent(betrag),
+      endbetragCent: betrag === null || z === null ? null : euroZuCent(betrag.plus(z.bisFaelligkeit)),
+    };
+    if (tage <= 0) faellig.push({ art: "festgeld_faellig", ...info });
+    else bald.push({ art: "festgeld_bald", tage, ...info });
   }
   const nachDatum = (x: Hinweis, y: Hinweis) => ("faelligAm" in x && "faelligAm" in y ? x.faelligAm.localeCompare(y.faelligAm) : 0);
   const hinweise = [...faellig.sort(nachDatum), ...bald.sort(nachDatum)];
