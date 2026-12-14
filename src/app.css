@@ -3,6 +3,12 @@
   font-size: 112.5%;
 }
 
+/* Diagramme (KAN-53): Mantine Charts schreibt fontSize 12 als festes SVG-Attribut, das mit „A+“ nicht
+   mitwächst. CSS geht vor dem Attribut: Achsen, Beschriftungen und Legenden in rem wie der übrige Text. */
+.recharts-wrapper text {
+  font-size: var(--mantine-font-size-sm);
+}
+
 html,
 body,
 #root {
