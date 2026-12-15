@@ -2,7 +2,7 @@
 // Jahr oder Monat. Gerechnet wird in `lib/verlauf.ts`.
 import { useEffect, useMemo, useState } from "react";
 import { LineChart } from "@mantine/charts";
-import { Alert, Checkbox, Group, Paper, SegmentedControl, Select, Stack, Table, Text, Title } from "@mantine/core";
+import { Checkbox, Group, Paper, SegmentedControl, Select, Stack, Table, Text, Title } from "@mantine/core";
 import { useVerlauf } from "../lib/daten/aenderungen";
 import { kontoName } from "../lib/daten/konten";
 import { verlaufLaden } from "../lib/daten/verlauf";
@@ -11,6 +11,7 @@ import { fehlertext } from "../lib/db";
 import { zeigeBetrag, zeigeDatum, zeigeZahl } from "../lib/rechnen/anzeige";
 import { heuteIso } from "../lib/rechnen/eingabe";
 import { type Auswahl, auswahlAusText, auswahlText, mitVorjahr, type Punkt, type Raster, verlaufBerechnen, type VerlaufAnlage } from "../lib/verlauf";
+import { Fehlermeldung } from "../komponenten/FehlerMelden";
 
 interface Props {
   /** Womit der Reiter beginnt, z. B. nach „Verlauf“ in „Meine Anlagen“ (KAN-177) */
@@ -87,7 +88,7 @@ export function Verlauf({ start, schriftPx }: Props) {
   const punkte = useMemo(() => (anlagen && raster ? verlaufBerechnen(anlagen, auswahl, raster, heute) : null), [anlagen, auswahl, raster, heute]);
   const titel = auswahlListe.flatMap((g) => g.items).find((i) => i.value === auswahlText(auswahl))?.label ?? "Gesamtvermögen";
 
-  if (fehler) return <Alert color="red">Der Verlauf ließ sich nicht laden: {fehler}</Alert>;
+  if (fehler) return <Fehlermeldung>Der Verlauf ließ sich nicht laden: {fehler}</Fehlermeldung>;
   if (!anlagen || !raster || !punkte) return null;
 
   const daten = mitVorjahr(punkte, raster).map((p) => ({ ...p, wert: p.cent / 100, vorjahrWert: p.vorjahr === null ? null : p.vorjahr.cent / 100 }));

@@ -46,6 +46,7 @@ import { Big, euroZuCent } from "../lib/rechnen/dezimal";
 import { wertZum } from "../lib/rechnen/veraenderung";
 import { wertVonStand } from "../lib/rechnen/wert";
 import { Erklaerung } from "../komponenten/Erklaerung";
+import { Fehlermeldung } from "../komponenten/FehlerMelden";
 
 function heuteIso() {
   const d = new Date();
@@ -161,7 +162,7 @@ export function WerteAktualisieren({ fertig }: { fertig: () => void }) {
     }
   }
 
-  if (meldung && phase.art === "laden") return <Alert color="red">{meldung}</Alert>;
+  if (meldung && phase.art === "laden") return <Fehlermeldung>{meldung}</Fehlermeldung>;
   if (phase.art === "laden" || !anlagen) return null;
 
   if (phase.art === "ende") {
@@ -230,7 +231,7 @@ export function WerteAktualisieren({ fertig }: { fertig: () => void }) {
               </Group>
             </>
           )}
-          {meldung && <Alert color="red">{meldung}</Alert>}
+          {meldung && <Fehlermeldung>{meldung}</Fehlermeldung>}
           <Group>
             <Button variant="default" onClick={fertig}>
               Schließen
@@ -272,9 +273,9 @@ export function WerteAktualisieren({ fertig }: { fertig: () => void }) {
       </Group>
       <Progress value={fortschritt.prozent} size="lg" aria-label={`${fortschritt.prozent} % erledigt`} />
       {meldung && (
-        <Alert color="red" withCloseButton onClose={() => setMeldung(null)}>
+        <Fehlermeldung withCloseButton onClose={() => setMeldung(null)}>
           {meldung}
-        </Alert>
+        </Fehlermeldung>
       )}
       {erledigt(a, lauf) && !g ? (
         <Erledigt a={a} heute={heute} zurueck={i > 0 ? () => setPhase({ art: "karten", positionId: karten[i - 1].position.id }) : null} weiter={() => naechste(a.position.id)} />
@@ -434,7 +435,7 @@ function Karte({ a: original, art, heute, alle, letzte, schonErledigt, zurueck, 
               {warnung.text} Wenn der Wert stimmt, drück „Trotzdem weiter“.
             </Alert>
           )}
-          {meldung && <Alert color="red">{meldung}</Alert>}
+          {meldung && <Fehlermeldung>{meldung}</Fehlermeldung>}
 
           <Group justify="space-between">
             {zurueck ? (

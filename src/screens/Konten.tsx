@@ -8,6 +8,7 @@ import { verschieben, ansEnde } from "../lib/daten/anlagearten";
 import { anlagenJeKonto, kontoAnlegen, kontoBearbeiten, kontoEntfernen, kontoName } from "../lib/daten/konten";
 import { type Konto, konten, type Profil, profile } from "../lib/daten/tabellen";
 import { ausfuehren, type Erzeugen, Fuss, Pfeile, useAbschicken } from "../komponenten/Bedienung";
+import { Fehlermeldung } from "../komponenten/FehlerMelden";
 
 interface Daten {
   konten: Konto[];
@@ -42,7 +43,7 @@ export function Konten() {
     }
   }
 
-  if (!daten) return fehler ? <Alert color="red">{fehler}</Alert> : null;
+  if (!daten) return fehler ? <Fehlermeldung>{fehler}</Fehlermeldung> : null;
 
   // Die Profilwahl ist erst ab dem zweiten Profil zu sehen.
   const mitProfil = daten.profile.length > 1;
@@ -61,9 +62,9 @@ export function Konten() {
         beim Aktualisieren der Werte ab.
       </Text>
       {fehler && (
-        <Alert color="red" withCloseButton onClose={() => setFehler(null)}>
+        <Fehlermeldung withCloseButton onClose={() => setFehler(null)}>
           {fehler}
-        </Alert>
+        </Fehlermeldung>
       )}
       <Paper withBorder p="lg">
         {daten.konten.length === 0 && <Text mb="sm">Du hast noch keine Konten angelegt.</Text>}

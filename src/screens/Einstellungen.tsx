@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Alert, Button, Group, Modal, Paper, PasswordInput, Stack, Text, Title } from "@mantine/core";
+import { Button, Group, Modal, Paper, PasswordInput, Stack, Text, Title } from "@mantine/core";
 import { db, fehlertext, type Laufwerk, sicherungLesen, type SicherungsEintrag, type SicherungsOrt } from "../lib/db";
 import { gesamtvermoegenIn } from "../lib/daten/uebersicht";
 import { CODE_BESTAETIGT, einstellungLesen, einstellungSchreiben, USB_SICHERUNG_AM } from "../lib/einstellungen";
@@ -9,6 +9,7 @@ import { Papierkorb } from "./Papierkorb";
 import { Anlagearten } from "./Anlagearten";
 import { Konten } from "./Konten";
 import { Zielquoten } from "./Zielquoten";
+import { FehlerMeldenKnopf, Fehlermeldung, Rueckmeldung } from "../komponenten/FehlerMelden";
 
 const laufwerkName = (l: Laufwerk) => (l.name ? `„${l.name}“ (${l.buchstabe})` : `USB-Stick (${l.buchstabe})`);
 
@@ -87,7 +88,7 @@ function UsbSicherung() {
             </Group>
           </Stack>
         )}
-        {meldung && <Alert color={meldung.farbe}>{meldung.text}</Alert>}
+        {meldung && <Rueckmeldung farbe={meldung.farbe}>{meldung.text}</Rueckmeldung>}
       </Stack>
     </Paper>
   );
@@ -179,7 +180,7 @@ function Sicherungen() {
         <Title order={3}>Gespeicherte Sicherungen</Title>
         <Button loading={laeuft} onClick={jetzt}>Jetzt sichern</Button>
       </Group>
-      {meldung && <Alert color={meldung.farbe} mb="md">{meldung.text}</Alert>}
+      {meldung && <Rueckmeldung farbe={meldung.farbe} mb="md">{meldung.text}</Rueckmeldung>}
       <Text c="dimmed" mb="md">
         Das Programm sichert sich beim Start selbst, wenn die letzte Sicherung älter als 20 Stunden ist, und nach jedem
         „Werte aktualisieren“. Mit „Wiederherstellen“ holst du einen früheren Stand zurück. Dein jetziger Stand wird
@@ -261,7 +262,7 @@ function PasswortAendern() {
         <PasswordInput label="Bisheriges Passwort" value={altes} onChange={(e) => setAltes(e.currentTarget.value)} />
         <PasswordInput label="Neues Passwort" value={neues} onChange={(e) => setNeues(e.currentTarget.value)} />
         <PasswordInput label="Neues Passwort wiederholen" value={wiederholung} onChange={(e) => setWiederholung(e.currentTarget.value)} />
-        {meldung && <Alert color={meldung.farbe}>{meldung.text}</Alert>}
+        {meldung && <Rueckmeldung farbe={meldung.farbe}>{meldung.text}</Rueckmeldung>}
         <Button loading={laeuft} onClick={aendern} disabled={!altes || !neues || !wiederholung}>Passwort ändern</Button>
       </Stack>
     </Paper>
@@ -307,9 +308,22 @@ function CodeErneuern({ fertig }: { fertig: () => void }) {
       </Text>
       <Stack maw={420}>
         <PasswordInput label="Passwort" value={passwort} onChange={(e) => setPasswort(e.currentTarget.value)} />
-        {fehler && <Alert color="red">{fehler}</Alert>}
+        {fehler && <Fehlermeldung>{fehler}</Fehlermeldung>}
         <Button loading={laeuft} onClick={erzeugen} disabled={!passwort}>Neuen Code erzeugen</Button>
       </Stack>
+    </Paper>
+  );
+}
+
+/** Fehler melden (KAN-277): Bericht als Datei für Jan. */
+function FehlerMeldenSeite() {
+  return (
+    <Paper withBorder p="lg">
+      <Text mb="md">
+        Funktioniert etwas nicht so, wie es soll? Dann leg hier einen Fehlerbericht an. Er kommt als Datei auf deinen USB-Stick oder
+        deinen Desktop, und du schickst ihn Jan. Zahlen und Text in Anführungszeichen macht das Programm unkenntlich, und du siehst den Bericht, bevor er gespeichert wird.
+      </Text>
+      <FehlerMeldenKnopf />
     </Paper>
   );
 }
@@ -323,6 +337,7 @@ export const EINSTELLUNGS_SEITEN = [
   { id: "sicherung", name: "Sicherung" },
   { id: "passwort", name: "Passwort und Code" },
   { id: "papierkorb", name: "Papierkorb" },
+  { id: "fehler", name: "Fehler melden" },
 ] as const;
 export type EinstellungsSeite = (typeof EINSTELLUNGS_SEITEN)[number]["id"];
 
@@ -341,6 +356,7 @@ export function Einstellungen({ seite, codeGeaendert }: { seite: EinstellungsSei
         </>
       )}
       {seite === "papierkorb" && <Papierkorb />}
+      {seite === "fehler" && <FehlerMeldenSeite />}
       {seite === "passwort" && (
         <>
           <PasswortAendern />

@@ -12,7 +12,7 @@ use tauri::State;
 use crate::crypto::{self, DbKey, Schluesseldatei};
 use crate::db::{self, Befehl, Ergebnis, Sicherung, DB_DATEI, SCHLUESSEL_DATEI, SICHERUNGS_ORDNER};
 use crate::laufwerke::{self, Laufwerk};
-use crate::protokoll;
+use crate::{fehlerbericht, protokoll};
 
 pub struct Sitzung {
     pub conn: Connection,
@@ -541,6 +541,87 @@ fn usb_sichern_in(conn: &Connection, daten_ordner: &std::path::Path, wurzel: &st
 #[tauri::command(async)]
 pub fn fehler_melden(zustand: State<'_, AppZustand>, quelle: String, meldung: String, stapel: Option<String>) {
     protokoll::schreiben(&zustand.daten_ordner, &quelle, &meldung, stapel.as_deref());
+}
+
+/// Datenbankversion für den Fehlerbericht; wartet nicht, falls gerade ein Vorgang läuft.
+fn datenbank_stand(zustand: &AppZustand) -> String {
+    let ziel = db::ziel_schemaversion();
+    match zustand.sitzung.try_lock() {
+        Ok(g) => match g.as_ref() {
+            Some(s) => match db::schemaversion(&s.conn) {
+                Ok(v) => format!("Version {v} von {ziel}"),
+                Err(_) => format!("Version nicht lesbar (Programm kennt {ziel})"),
+            },
+            None => format!("gesperrt, nicht angemeldet (Programm kennt Version {ziel})"),
+        },
+        Err(std::sync::TryLockError::WouldBlock) => format!("gerade beschäftigt (Programm kennt Version {ziel})"),
+        Err(std::sync::TryLockError::Poisoned(_)) => format!("Sperre nach einem Absturz blockiert (Programm kennt Version {ziel})"),
+    }
+}
+
+fn fehlerbericht_text(zustand: &AppZustand, beschreibung: &str, meldung: Option<&str>) -> String {
+    let zeit = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+    let benutzer = std::env::var("USERPROFILE").ok();
+    fehlerbericht::text(&fehlerbericht::Angaben {
+        zeit: &zeit,
+        windows: &fehlerbericht::windows_version(),
+        datenbank: &datenbank_stand(zustand),
+        beschreibung,
+        meldung,
+        protokoll: &protokoll::lesen(&zustand.daten_ordner),
+        daten_ordner: &zustand.daten_ordner,
+        benutzer_ordner: benutzer.as_deref(),
+    })
+}
+
+/// Text des Fehlerberichts zum Ansehen vor dem Speichern (KAN-277).
+#[tauri::command(async)]
+pub fn fehlerbericht_vorschau(zustand: State<'_, AppZustand>, beschreibung: String, meldung: Option<String>) -> String {
+    fehlerbericht_text(&zustand, &beschreibung, meldung.as_deref())
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(tag = "art", rename_all = "snake_case")]
+pub enum BerichtOrt {
+    Stick { buchstabe: String, name: String },
+    Desktop,
+}
+
+#[derive(Serialize, Debug)]
+pub struct BerichtGespeichert {
+    datei: String,
+    ort: BerichtOrt,
+}
+
+/// Speichert genau den Text, den der Nutzer gesehen hat: auf dem ersten USB-Stick, sonst (oder wenn
+/// der Stick voll oder schreibgeschützt ist) auf dem Desktop.
+#[tauri::command(async)]
+pub fn fehlerbericht_speichern(zustand: State<'_, AppZustand>, text: String) -> Result<BerichtGespeichert, String> {
+    let tag = chrono::Local::now().date_naive();
+    let r = fehlerbericht_ablegen(&text, tag, laufwerke::wechseldatentraeger().into_iter().next(), fehlerbericht::desktop());
+    zustand.melden("fehlerbericht", r)
+}
+
+fn fehlerbericht_ablegen(
+    text: &str,
+    tag: chrono::NaiveDate,
+    stick: Option<Laufwerk>,
+    desktop: Option<PathBuf>,
+) -> Result<BerichtGespeichert, Meldung> {
+    if text.len() > fehlerbericht::MAX_TEXT {
+        return Err(Meldung::Unerwartet(format!("Fehlerbericht zu lang ({} Bytes)", text.len())));
+    }
+    let name = |p: &std::path::Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if let Some(lw) = stick {
+        let _still = laufwerke::OhneFehlerfenster::an();
+        // Voller, schreibgeschützter oder gerade abgezogener Stick: dann eben auf den Desktop
+        if let Ok(p) = fehlerbericht::speichern_in(&lw.wurzel(), tag, text) {
+            return Ok(BerichtGespeichert { datei: name(&p), ort: BerichtOrt::Stick { buchstabe: lw.buchstabe, name: lw.name } });
+        }
+    }
+    let desktop = desktop.ok_or_else(|| Meldung::Unerwartet("Desktop-Ordner nicht gefunden".into()))?;
+    let p = fehlerbericht::speichern_in(&desktop, tag, text).map_err(|e| Meldung::Unerwartet(format!("Fehlerbericht nicht gespeichert: {e}")))?;
+    Ok(BerichtGespeichert { datei: name(&p), ort: BerichtOrt::Desktop })
 }
 
 #[tauri::command]
@@ -1095,5 +1176,49 @@ mod tests {
         let fehler = db::oeffnen(&pfad, &key).err().map(|e| e.to_string()).unwrap_or_default();
         assert!(!fehler.contains(&hex::encode(key)), "{fehler}");
         assert!(!fehler.contains("PRAGMA"), "{fehler}");
+    }
+
+    #[test]
+    fn fehlerbericht_zeigt_datenbankversion_oder_gesperrt() {
+        let ordner = tempfile::tempdir().unwrap();
+        let z = zustand(ordner.path());
+        assert!(datenbank_stand(&z).starts_with("gesperrt"), "{}", datenbank_stand(&z));
+        let (z, _) = angemeldet(ordner.path());
+        let ziel = db::ziel_schemaversion();
+        assert_eq!(datenbank_stand(&z), format!("Version {ziel} von {ziel}"));
+        // Läuft gerade ein Vorgang, wartet der Bericht nicht
+        let _g = z.sitzung.lock().unwrap();
+        assert!(datenbank_stand(&z).starts_with("gerade beschäftigt"));
+    }
+
+    #[test]
+    fn fehlerbericht_enthaelt_protokoll_und_keine_beschreibungszahlen() {
+        let ordner = tempfile::tempdir().unwrap();
+        let (z, _) = angemeldet(ordner.path());
+        protokoll::schreiben(ordner.path(), "befehl ausfuehren", "Datenbankfehler: no such table: x", None);
+        let t = fehlerbericht_text(&z, "Beim Kauf über 500 € kam ein Fehler", Some("Das ließ sich nicht speichern"));
+        assert!(t.contains("| befehl ausfuehren | Datenbankfehler: no such table: x"));
+        assert!(t.contains("Beim Kauf über # € kam ein Fehler"));
+        assert!(t.contains("Das ließ sich nicht speichern"));
+        // Der Bericht selbst kommt nicht ins Protokoll
+        assert_eq!(protokoll::lesen(ordner.path()).lines().count(), 1);
+    }
+
+    #[test]
+    fn fehlerbericht_landet_auf_dem_desktop_wenn_der_stick_nicht_geht() {
+        let ordner = tempfile::tempdir().unwrap();
+        let tag = chrono::NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+        // Ein Stick, auf den sich nicht schreiben lässt (Laufwerk gibt es nicht)
+        let weg = Laufwerk { buchstabe: "Ö:".into(), name: "WEG".into() };
+        let g = fehlerbericht_ablegen("Bericht", tag, Some(weg), Some(ordner.path().to_path_buf())).unwrap();
+        assert_eq!(g.ort, BerichtOrt::Desktop);
+        assert_eq!(g.datei, "Fehlerbericht_2026-12-15.txt");
+        assert!(ordner.path().join("Fehlerbericht_2026-12-15.txt").exists());
+        let g = fehlerbericht_ablegen("Bericht", tag, None, Some(ordner.path().to_path_buf())).unwrap();
+        assert_eq!(g.datei, "Fehlerbericht_2026-12-15_2.txt");
+        // Ohne Desktop und bei zu langem Text: unerwartet
+        assert!(unerwartet(fehlerbericht_ablegen("x", tag, None, None)).contains("Desktop"));
+        let lang = "x".repeat(fehlerbericht::MAX_TEXT + 1);
+        assert!(unerwartet(fehlerbericht_ablegen(&lang, tag, None, Some(ordner.path().to_path_buf()))).contains("zu lang"));
     }
 }

@@ -33,6 +33,15 @@ export interface Laufwerk {
   name: string;
 }
 
+/** Wo der Fehlerbericht gespeichert wurde (KAN-277). */
+export type BerichtOrt = { art: "stick"; buchstabe: string; name: string } | { art: "desktop" };
+
+export interface BerichtGespeichert {
+  /** Dateiname, z. B. „Fehlerbericht_2026-12-15.txt“ */
+  datei: string;
+  ort: BerichtOrt;
+}
+
 /** Ordner einer Sicherung (KAN-69) */
 export type SicherungsOrt = "automatisch" | "vor_update" | "vor_wiederherstellen";
 
@@ -92,6 +101,11 @@ export const db = {
   usbLaufwerke: () => invoke<Laufwerk[]>("usb_laufwerke"),
   /** Sichert auf den Stick und merkt sich den Tag (Einstellung `usb_sicherung_am`). */
   usbSichern: (laufwerk: string) => invoke<Sicherung>("usb_sichern", { laufwerk }),
+  /** Berichtstext zum Ansehen; Beschreibung und Meldung kommen ohne Zahlen und Namen hinein (KAN-277). */
+  fehlerberichtVorschau: (beschreibung: string, meldung: string | null) =>
+    invoke<string>("fehlerbericht_vorschau", { beschreibung, meldung }),
+  /** Speichert genau diesen Text auf dem USB-Stick, sonst auf dem Desktop. */
+  fehlerberichtSpeichern: (text: string) => invoke<BerichtGespeichert>("fehlerbericht_speichern", { text }),
 };
 
 /** Liest nur aus einer Sicherung, mit denselben Abfragen wie für die offenen Daten (KAN-69). */

@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { Alert, Anchor, Button, Paper, PasswordInput, Stack, Text, TextInput, Title } from "@mantine/core";
 import { db, fehlertext } from "../lib/db";
+import { Fehlermeldung } from "../komponenten/FehlerMelden";
 
 /** Anmelden mit Passwort, oder mit dem Wiederherstellungscode ein neues Passwort setzen. */
 export function Anmelden({ fertig }: { fertig: () => void }) {
@@ -49,7 +50,7 @@ export function Anmelden({ fertig }: { fertig: () => void }) {
         {modus === "passwort" ? (
           <>
             <PasswordInput size="lg" label="Passwort" value={passwort} onChange={(e) => setPasswort(e.currentTarget.value)} onKeyDown={enter} autoFocus />
-            {fehler && <Alert color="red">{fehler}</Alert>}
+            {fehler && <Fehlermeldung>{fehler}</Fehlermeldung>}
             {fehlversuche >= 5 && (
               <Alert color="yellow">
                 Passwort vergessen? Mit dem ausgedruckten Wiederherstellungscode kannst du ein neues festlegen.
@@ -68,7 +69,7 @@ export function Anmelden({ fertig }: { fertig: () => void }) {
             <TextInput size="lg" label="Wiederherstellungscode" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" value={code} onChange={(e) => setCode(e.currentTarget.value)} autoFocus />
             <PasswordInput size="lg" label="Neues Passwort" value={neues} onChange={(e) => setNeues(e.currentTarget.value)} />
             <PasswordInput size="lg" label="Neues Passwort wiederholen" value={neuesWiederholung} onChange={(e) => setNeuesWiederholung(e.currentTarget.value)} onKeyDown={enter} />
-            {fehler && <Alert color="red">{fehler}</Alert>}
+            {fehler && <Fehlermeldung>{fehler}</Fehlermeldung>}
             <Button size="lg" loading={laeuft} onClick={los}>
               Neues Passwort festlegen und öffnen
             </Button>

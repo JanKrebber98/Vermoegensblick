@@ -2,7 +2,7 @@
 // nach Bank (KAN-63). Von hier aus: „Neue Anlage anlegen“ (KAN-27), „Bearbeiten“ (KAN-28) und im genauen
 // Weg „Käufe und Verkäufe“ (KAN-30), „Verlauf“ je Anlage und Konto (KAN-177). Gerechnet wird in `lib/meineAnlagen.ts`.
 import { createContext, type CSSProperties, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
-import { Accordion, Alert, Badge, Box, Button, Group, Paper, SegmentedControl, Stack, Table, Text, Title } from "@mantine/core";
+import { Accordion, Badge, Box, Button, Group, Paper, SegmentedControl, Stack, Table, Text, Title } from "@mantine/core";
 import { useVerlauf } from "../lib/daten/aenderungen";
 import { kontoName } from "../lib/daten/konten";
 import { type BlattDaten, blattDatenLaden, type Gliederung, gliederungLesen, gliederungMerken } from "../lib/daten/meineAnlagen";
@@ -32,6 +32,7 @@ import { Erklaerung } from "../komponenten/Erklaerung";
 import { AnlageBearbeiten } from "./AnlageBearbeiten";
 import { Buchungen } from "./Buchungen";
 import { NeueAnlage } from "./NeueAnlage";
+import { Fehlermeldung } from "../komponenten/FehlerMelden";
 
 type Ansicht = { art: "liste" } | { art: "neu" } | { art: "buchungen"; positionId: number } | { art: "bearbeiten"; positionId: number };
 
@@ -147,7 +148,7 @@ export function MeineAnlagen({ startNeu = false, verlaufZeigen }: Props) {
 
       {!leer && periode && <ZeitraumLeiste periode={periode} setPeriode={setPeriode} heute={heute} fruehestes={fruehestes} />}
 
-      {fehler && <Alert color="red">Deine Anlagen ließen sich nicht laden: {fehler}</Alert>}
+      {fehler && <Fehlermeldung>Deine Anlagen ließen sich nicht laden: {fehler}</Fehlermeldung>}
       {leer && <Text size="lg">Du hast noch keine Anlagen angelegt.</Text>}
       {!leer && blatt && blatt.konten.length === 0 && <Text size="lg">In diesem Zeitraum gab es noch keine Anlagen.</Text>}
 

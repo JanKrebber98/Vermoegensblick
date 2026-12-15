@@ -11,6 +11,7 @@ import { type FestgeldHinweis, type Hinweis, uebersichtBerechnen, type Veraender
 import { grenzen, langName } from "../lib/zeitraum";
 import { useZeitraum, ZeitraumLeiste } from "../komponenten/Zeitraum";
 import { Erklaerung } from "../komponenten/Erklaerung";
+import { Fehlermeldung } from "../komponenten/FehlerMelden";
 
 interface Props {
   /** Zu „Meine Anlagen“ › „Neue Anlage anlegen“ */
@@ -52,7 +53,7 @@ export function Uebersicht({ neueAnlage, aktualisieren, usbSichern }: Props) {
     [geladen],
   );
 
-  if (fehler) return <Alert color="red">Die Übersicht ließ sich nicht laden: {fehler}</Alert>;
+  if (fehler) return <Fehlermeldung>Die Übersicht ließ sich nicht laden: {fehler}</Fehlermeldung>;
   if (!daten || !periode || !g) return null;
 
   if (daten.leer) {

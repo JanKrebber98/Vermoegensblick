@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { Alert, Button, Paper, Table, Text, Title } from "@mantine/core";
+import { Button, Paper, Table, Text, Title } from "@mantine/core";
 import { fehlertext } from "../lib/db";
 import { buchungText } from "../lib/buchungen";
 import { type Aenderung, aendern, papierkorb, useVerlauf } from "../lib/daten/aenderungen";
 import { buchungZurueckholen } from "../lib/daten/buchungen";
 import { buchungen, feldDefinitionen, klassen, konten, positionen, typen } from "../lib/daten/tabellen";
 import { Erklaerung } from "../komponenten/Erklaerung";
+import { Fehlermeldung } from "../komponenten/FehlerMelden";
 
 interface Eintrag {
   /** Zurückholen; eine Buchung prüft dabei, ob danach noch alle Verkäufe gedeckt sind (KAN-30) */
@@ -120,7 +121,7 @@ export function Papierkorb() {
       <Text c="dimmed" mb="md">
         Hier liegt alles, was du entfernt hast. Die Werte und der Verlauf bleiben erhalten.
       </Text>
-      {fehler && <Alert color="red" mb="md">{fehler}</Alert>}
+      {fehler && <Fehlermeldung mb="md">{fehler}</Fehlermeldung>}
       {eintraege && eintraege.length === 0 && <Text>Der Papierkorb ist leer.</Text>}
       {eintraege && eintraege.length > 0 && (
         <Table fz="md">

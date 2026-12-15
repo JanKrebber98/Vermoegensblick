@@ -23,6 +23,7 @@ import { heuteIso } from "../lib/rechnen/eingabe";
 import type { Eingabeart } from "../lib/rechnen/wert";
 import { ausfuehren, type Erzeugen, Fuss, useAbschicken } from "../komponenten/Bedienung";
 import { Erklaerung } from "../komponenten/Erklaerung";
+import { Fehlermeldung } from "../komponenten/FehlerMelden";
 
 interface Daten {
   position: Position;
@@ -74,7 +75,7 @@ export function Buchungen({ positionId, zurueck }: { positionId: number; zurueck
       </Button>
     </Group>
   );
-  if (!daten) return <Stack>{kopf}{fehler && <Alert color="red">{fehler}</Alert>}</Stack>;
+  if (!daten) return <Stack>{kopf}{fehler && <Fehlermeldung>{fehler}</Fehlermeldung>}</Stack>;
 
   const heute = heuteIso();
   const art = daten.eingabeart;
@@ -90,16 +91,16 @@ export function Buchungen({ positionId, zurueck }: { positionId: number; zurueck
     <Stack>
       {kopf}
       {fehler && (
-        <Alert color="red" withCloseButton onClose={() => setFehler(null)}>
+        <Fehlermeldung withCloseButton onClose={() => setFehler(null)}>
           {fehler}
-        </Alert>
+        </Fehlermeldung>
       )}
 
       {!bebuchbar && <Alert color="yellow">Diese Anlage liegt im Papierkorb. Hol sie zuerst zurück, dann kannst du hier wieder etwas eintragen.</Alert>}
       {!zusammen && (
-        <Alert color="red">
+        <Fehlermeldung>
           Die Käufe und Verkäufe gehen nicht auf: Irgendwann ist mehr verkauft, als vorhanden war. Prüf bitte Datum und Menge der Einträge unten.
-        </Alert>
+        </Fehlermeldung>
       )}
       {zusammen && (
         <Paper withBorder p="lg">

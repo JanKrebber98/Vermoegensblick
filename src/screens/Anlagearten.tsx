@@ -55,6 +55,7 @@ import { EINGABEARTEN, type Eingabeart } from "../lib/rechnen/wert";
 import { VORLAGEN, vorlageZu } from "../lib/vorlagen";
 import { Erklaerung } from "../komponenten/Erklaerung";
 import { ausfuehren, type Erzeugen, Fuss, Pfeile, useAbschicken } from "../komponenten/Bedienung";
+import { Fehlermeldung } from "../komponenten/FehlerMelden";
 
 export const EINGABEART_NAMEN: Record<Eingabeart, string> = {
   stueck_kurs: "Stückzahl × Kurs (z. B. ETF, Aktie)",
@@ -132,7 +133,7 @@ export function Anlagearten() {
     }
   }
 
-  if (!daten) return fehler ? <Alert color="red">{fehler}</Alert> : null;
+  if (!daten) return fehler ? <Fehlermeldung>{fehler}</Fehlermeldung> : null;
 
   const schliessen = () => setDialog(null);
   const aktiveAnlagen = (typId: number) => daten.anzahl.get(typId)?.aktiv ?? 0;
@@ -158,9 +159,9 @@ export function Anlagearten() {
         „Rückgängig“ zurücknehmen. Entferntes landet im Papierkorb.
       </Text>
       {fehler && (
-        <Alert color="red" withCloseButton onClose={() => setFehler(null)}>
+        <Fehlermeldung withCloseButton onClose={() => setFehler(null)}>
           {fehler}
-        </Alert>
+        </Fehlermeldung>
       )}
 
       {daten.klassen.map((k, ki) => {
