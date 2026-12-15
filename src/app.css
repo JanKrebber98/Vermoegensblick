@@ -16,9 +16,9 @@ body,
   margin: 0;
 }
 
-/* Beim Drucken des Wiederherstellungscodes nur die Druckseite zeigen. */
+/* Beim Drucken des Wiederherstellungscodes nur die Druckseite zeigen (nicht beim Vermögensbericht). */
 @media print {
-  body * {
+  body:not(.drucke-bericht) * {
     visibility: hidden;
   }
   .nur-drucken,
@@ -40,4 +40,110 @@ body,
   color: var(--mantine-color-gray-7);
   background-color: var(--mantine-color-gray-1);
   border-style: dashed;
+}
+
+/* Vermögensbericht (KAN-71): auf dem Bildschirm als Vorschau, gedruckt nur der Bericht auf A4 hoch.
+   Gedruckt wird die Kopie außerhalb von #root (Portal `.bericht-druck`), damit Kopfleiste und Menü fehlen. */
+.bericht-druck {
+  display: none;
+}
+
+.bericht {
+  color: #000;
+  line-height: 1.35;
+}
+.bericht h1 {
+  font-size: 1.6em;
+  margin: 0 0 0.2em;
+}
+.bericht h2 {
+  font-size: 1.3em;
+  margin: 1.2em 0 0.4em;
+  border-bottom: 2px solid #333;
+}
+.bericht h3 {
+  font-size: 1.1em;
+  margin: 1em 0 0.3em;
+}
+.bericht p {
+  margin: 0.3em 0;
+}
+.bericht .bericht-gross {
+  font-size: 1.5em;
+  font-weight: 700;
+}
+.bericht .klein {
+  font-size: 0.85em;
+  color: #333;
+}
+.bericht table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.bericht th,
+.bericht td {
+  text-align: left;
+  vertical-align: top;
+  padding: 0.3em 0.4em;
+  border-bottom: 1px solid #bbb;
+}
+.bericht th {
+  border-bottom: 2px solid #333;
+}
+.bericht tfoot td {
+  font-weight: 700;
+  border-top: 2px solid #333;
+}
+.bericht .zahl {
+  text-align: right;
+  white-space: nowrap;
+}
+.bericht .balken-spalte {
+  width: 30%;
+}
+.bericht .balken {
+  height: 0.9em;
+  margin-top: 0.2em;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+.bericht .bericht-gesamt {
+  width: 60%;
+  margin: 1em 0 0 auto;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 15mm;
+  }
+  body.drucke-bericht #root {
+    display: none;
+  }
+  body.drucke-bericht .bericht-druck {
+    display: block;
+  }
+  /* Große Schrift auf Papier, unabhängig von „A+“ am Bildschirm */
+  .bericht {
+    font-size: 12pt;
+  }
+  .bericht .neue-seite {
+    break-before: page;
+  }
+  /* Eine Klasse nicht auf zwei Seiten verteilen, wenn sie auf eine passt; Kopfzeilen wiederholen sich */
+  .bericht .bericht-klasse,
+  .bericht tr {
+    break-inside: avoid;
+  }
+  .bericht h2,
+  .bericht h3 {
+    break-after: avoid;
+  }
+  .bericht thead {
+    display: table-header-group;
+  }
+  /* Summenzeile nur einmal am Ende, nicht an jedem Seitenumbruch wiederholt */
+  .bericht tfoot {
+    display: table-row-group;
+  }
 }
