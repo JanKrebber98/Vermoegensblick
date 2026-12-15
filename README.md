@@ -30,7 +30,9 @@ Jira-Board.
   fragt bei fälligem Festgeld nach Auszahlung oder Verlängerung.
 - **Auswertung:** Übersicht mit Gesamtvermögen, Anteilen und Hinweisen (Festgeld fällig,
   Einlagensicherung je Bank). „Meine Anlagen“ als Blatt nach Art oder Bank, wählbarer Zeitraum,
-  Jahresvergleich, Verlauf als Diagramm, Zinsrechner für Festgeld.
+  Jahresvergleich, Verlauf als Diagramm, Zinsrechner für Festgeld. Vermögensbericht für einen Monat
+  oder ein Jahr zum Ausdrucken (Übersicht › „Bericht drucken“), als PDF über den Windows-Drucker
+  „Microsoft Print to PDF“.
 - **Rebalancing:** Töpfe aus Klassen mit Zielquote (Start 60 % Wertpapiere / 40 % Fest- und
   Tagesgeld, Toleranz ±3 Prozentpunkte), Umschichtbeträge und Rechner „Ich lege Geld an – wohin?“.
 - **Bedienung:** einstellbare Schriftgröße, Fragezeichen mit Erklärungen, Fehlerprotokoll ohne
@@ -44,7 +46,7 @@ Jira-Board.
 | 1 | Grundgerüst, verschlüsselte Datenbank, Passwort, Migrationen | fertig |
 | 2 | Anlagearten, Konten, Anlegen, Werte-Assistent, Buchungen, Rechenregeln | fertig, Test mit dem Nutzer offen |
 | 3 | Übersicht, Meine Anlagen, Verlauf, Zeitraum, Vergleich, Zinsen | fertig |
-| 4 | Rebalancing, USB-Sicherung, Wiederherstellen, Fehler melden, Export, PDF-Bericht | Rebalancing, USB-Sicherung, Wiederherstellen und Fehler melden fertig, Export und PDF-Bericht offen |
+| 4 | Rebalancing, USB-Sicherung, Wiederherstellen, Fehler melden, Export, PDF-Bericht | Rebalancing, USB-Sicherung, Wiederherstellen, Fehler melden und PDF-Bericht fertig, Export offen |
 | 5 | Feinschliff mit dem Nutzer, Hilfe in der App | offen |
 | 6 | Zusatzfunktionen | offen |
 

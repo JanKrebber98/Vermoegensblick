@@ -7,6 +7,7 @@ import { Verlauf } from "./Verlauf";
 import { Rebalancing } from "./Rebalancing";
 import { WerteAktualisieren } from "./WerteAktualisieren";
 import { Rueckmeldung } from "../komponenten/FehlerMelden";
+import { Bericht } from "./Bericht";
 import { EINSTELLUNGS_SEITEN, Einstellungen, type EinstellungsSeite, WIEDERHERGESTELLT } from "./Einstellungen";
 import { CODE_BESTAETIGT, einstellungLesen } from "../lib/einstellungen";
 import { NichtZuruecknehmbar, rueckgaengig, useVerlauf, verlaufLeeren } from "../lib/daten/aenderungen";
@@ -28,7 +29,7 @@ type ReiterId = (typeof REITER)[number]["id"];
  * `neu`: „Meine Anlagen“ gleich mit „Neue Anlage anlegen“ öffnen (Knopf in der leeren Übersicht).
  * `verlauf`: „Verlauf“ gleich mit dieser Kurve öffnen (Knopf „Verlauf“ in „Meine Anlagen“, KAN-177).
  */
-type Ansicht = { reiter: ReiterId; neu?: boolean; verlauf?: Auswahl } | { einstellung: EinstellungsSeite } | { aktualisieren: { zurueck: ReiterId } };
+type Ansicht = { reiter: ReiterId; neu?: boolean; verlauf?: Auswahl } | { einstellung: EinstellungsSeite } | { aktualisieren: { zurueck: ReiterId } } | { bericht: true };
 
 /**
  * Gemessene Höhe der Kopfleiste (px, +1 für die Linie unten) als rem. Mantine rechnet auch „90px“
@@ -214,7 +215,9 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
               Passwort und Code kannst du einen neuen Code erzeugen und ausdrucken.
             </Alert>
           )}
-          {"aktualisieren" in ansicht ? (
+          {"bericht" in ansicht ? (
+            <Bericht zurueck={() => setAnsicht({ reiter: "uebersicht" })} />
+          ) : "aktualisieren" in ansicht ? (
             <WerteAktualisieren fertig={() => setAnsicht({ reiter: ansicht.aktualisieren.zurueck })} />
           ) : "einstellung" in ansicht ? (
             <Einstellungen seite={ansicht.einstellung} codeGeaendert={codePruefen} />
@@ -231,6 +234,7 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
               neueAnlage={() => setAnsicht({ reiter: "anlagen", neu: true })}
               aktualisieren={assistentOeffnen}
               usbSichern={() => setAnsicht({ einstellung: "sicherung" })}
+              berichtDrucken={() => setAnsicht({ bericht: true })}
             />
           ) : (
             <Rebalancing einstellen={() => setAnsicht({ einstellung: "zielquoten" })} />

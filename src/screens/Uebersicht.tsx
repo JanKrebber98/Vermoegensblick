@@ -20,9 +20,11 @@ interface Props {
   aktualisieren: () => void;
   /** Zu Einstellungen › Sicherung (Knopf „Auf USB-Stick sichern“) */
   usbSichern: () => void;
+  /** Vermögensbericht zum Ausdrucken öffnen (KAN-71) */
+  berichtDrucken: () => void;
 }
 
-export function Uebersicht({ neueAnlage, aktualisieren, usbSichern }: Props) {
+export function Uebersicht({ neueAnlage, aktualisieren, usbSichern, berichtDrucken }: Props) {
   const { stand } = useVerlauf();
   const [geladen, setGeladen] = useState<Awaited<ReturnType<typeof uebersichtLaden>> | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
@@ -78,7 +80,12 @@ export function Uebersicht({ neueAnlage, aktualisieren, usbSichern }: Props) {
 
   return (
     <Stack gap="lg">
-      <Title order={2}>Übersicht</Title>
+      <Group justify="space-between">
+        <Title order={2}>Übersicht</Title>
+        <Button variant="default" onClick={berichtDrucken}>
+          Bericht drucken
+        </Button>
+      </Group>
 
       {/* Hinweise gelten für heute, darum vor der Zeitraum-Leiste */}
       {daten.hinweise.map((h) => (
