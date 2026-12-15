@@ -7,7 +7,7 @@ import { uebersichtLaden } from "../lib/daten/uebersicht";
 import { fehlertext } from "../lib/db";
 import { zeigeBetrag, zeigeDatum, zeigeProzent } from "../lib/rechnen/anzeige";
 import { heuteIso } from "../lib/rechnen/eingabe";
-import { type FestgeldHinweis, type Hinweis, type UebersichtAnlage, uebersichtBerechnen, type Veraenderung } from "../lib/uebersicht";
+import { type FestgeldHinweis, type Hinweis, uebersichtBerechnen, type Veraenderung } from "../lib/uebersicht";
 import { grenzen, langName } from "../lib/zeitraum";
 import { useZeitraum, ZeitraumLeiste } from "../komponenten/Zeitraum";
 import { Erklaerung } from "../komponenten/Erklaerung";
@@ -17,11 +17,13 @@ interface Props {
   neueAnlage: () => void;
   /** Werte-Assistent öffnen */
   aktualisieren: () => void;
+  /** Zu Einstellungen › Sicherung (Knopf „Auf USB-Stick sichern“) */
+  usbSichern: () => void;
 }
 
-export function Uebersicht({ neueAnlage, aktualisieren }: Props) {
+export function Uebersicht({ neueAnlage, aktualisieren, usbSichern }: Props) {
   const { stand } = useVerlauf();
-  const [geladen, setGeladen] = useState<{ anlagen: UebersichtAnlage[]; letzteAktualisierung: string | null } | null>(null);
+  const [geladen, setGeladen] = useState<Awaited<ReturnType<typeof uebersichtLaden>> | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const heute = heuteIso();
   // Gewählter Zeitraum (KAN-312), gemeinsam mit „Meine Anlagen“ und „Verlauf“ gemerkt
@@ -39,7 +41,10 @@ export function Uebersicht({ neueAnlage, aktualisieren }: Props) {
   const g = periode ? grenzen(periode, heute) : null;
   // Blättern rechnet nur neu, lädt nicht neu
   const daten = useMemo(
-    () => (geladen && g ? uebersichtBerechnen(geladen.anlagen, heute, geladen.letzteAktualisierung, { vortag: g.vortag, stichtag: g.stichtag }) : null),
+    () =>
+      geladen && g
+        ? uebersichtBerechnen(geladen.anlagen, heute, geladen.letzteAktualisierung, { vortag: g.vortag, stichtag: g.stichtag }, geladen.letzteUsbSicherung)
+        : null,
     [geladen, heute, g?.vortag, g?.stichtag],
   );
   const fruehestes = useMemo(
@@ -76,7 +81,7 @@ export function Uebersicht({ neueAnlage, aktualisieren }: Props) {
 
       {/* Hinweise gelten für heute, darum vor der Zeitraum-Leiste */}
       {daten.hinweise.map((h) => (
-        <HinweisAnzeige key={hinweisSchluessel(h)} h={h} aktualisieren={aktualisieren} />
+        <HinweisAnzeige key={hinweisSchluessel(h)} h={h} aktualisieren={aktualisieren} usbSichern={usbSichern} />
       ))}
 
       <ZeitraumLeiste periode={periode} setPeriode={setPeriode} heute={heute} fruehestes={fruehestes} />
@@ -174,7 +179,7 @@ function FestgeldBetrag({ h }: { h: FestgeldHinweis }) {
   );
 }
 
-function HinweisAnzeige({ h, aktualisieren }: { h: Hinweis; aktualisieren: () => void }) {
+function HinweisAnzeige({ h, aktualisieren, usbSichern }: { h: Hinweis; aktualisieren: () => void; usbSichern: () => void }) {
   switch (h.art) {
     case "festgeld_faellig":
       return (
@@ -207,6 +212,20 @@ function HinweisAnzeige({ h, aktualisieren }: { h: Hinweis; aktualisieren: () =>
               Du hast zuletzt am {zeigeDatum(h.seit)} aktualisiert, vor {h.tage} Tagen. Leg deine neuen Auszüge bereit.
             </Text>
             <Button onClick={aktualisieren}>Werte aktualisieren</Button>
+          </Stack>
+        </Alert>
+      );
+    case "usb_sicherung":
+      return (
+        <Alert color="blue" title="Zeit für eine Sicherung auf dem USB-Stick">
+          <Stack gap="sm" align="flex-start">
+            <Text>
+              {h.seit === null
+                ? "Du hast deine Daten noch nie auf einen USB-Stick gesichert."
+                : `Du hast zuletzt am ${zeigeDatum(h.seit)} auf einen USB-Stick gesichert, vor ${h.tage} Tagen.`}{" "}
+              Mit einer Kopie auf dem Stick sind deine Daten auch dann sicher, wenn der Computer kaputtgeht.
+            </Text>
+            <Button onClick={usbSichern}>Auf USB-Stick sichern</Button>
           </Stack>
         </Alert>
       );

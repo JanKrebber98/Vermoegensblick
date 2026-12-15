@@ -17,3 +17,6 @@ export async function einstellungSchreiben(schluessel: string, wert: string | nu
 
 /** Merkt sich, ob der Nutzer den aktuellen Wiederherstellungscode ausgedruckt hat. */
 export const CODE_BESTAETIGT = "wiederherstellungscode_bestaetigt";
+
+/** Tag der letzten USB-Sicherung (JJJJ-MM-TT); schreibt nur der Rust-Befehl `usb_sichern` (KAN-68). */
+export const USB_SICHERUNG_AM = "usb_sicherung_am";

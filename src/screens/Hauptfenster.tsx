@@ -216,7 +216,11 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
           ) : ansicht.reiter === "verlauf" ? (
             <Verlauf key={ansicht.verlauf ? auswahlText(ansicht.verlauf) : "gesamt"} start={ansicht.verlauf} schriftPx={schrift.px} />
           ) : ansicht.reiter === "uebersicht" ? (
-            <Uebersicht neueAnlage={() => setAnsicht({ reiter: "anlagen", neu: true })} aktualisieren={assistentOeffnen} />
+            <Uebersicht
+              neueAnlage={() => setAnsicht({ reiter: "anlagen", neu: true })}
+              aktualisieren={assistentOeffnen}
+              usbSichern={() => setAnsicht({ einstellung: "sicherung" })}
+            />
           ) : (
             <Rebalancing einstellen={() => setAnsicht({ einstellung: "zielquoten" })} />
           )}

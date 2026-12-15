@@ -11,6 +11,7 @@ use tauri::State;
 
 use crate::crypto::{self, DbKey, Schluesseldatei};
 use crate::db::{self, Befehl, Ergebnis, Sicherung, DB_DATEI, SCHLUESSEL_DATEI, SICHERUNGS_ORDNER};
+use crate::laufwerke::{self, Laufwerk};
 use crate::protokoll;
 
 pub struct Sitzung {
@@ -385,6 +386,87 @@ pub fn sicherungen(zustand: State<'_, AppZustand>) -> Result<Vec<Sicherung>, Str
     zustand.mitschreiben("sicherungen", r)
 }
 
+/// Schlüssel in `einstellung`: Tag der letzten USB-Sicherung (`JJJJ-MM-TT`), für den Hinweis auf der Übersicht.
+pub const USB_SICHERUNG_AM: &str = "usb_sicherung_am";
+
+/// Eingesteckte USB-Sticks (KAN-68). Eine leere Liste ist kein Fehler: dann bittet die Oberfläche um den Stick.
+#[tauri::command(async)]
+pub fn usb_laufwerke() -> Vec<Laufwerk> {
+    laufwerke::wechseldatentraeger()
+}
+
+/// Sichert auf den USB-Stick mit diesem Buchstaben und merkt sich den Tag. Nur ein gerade eingesteckter
+/// Wechseldatenträger wird angenommen, kein beliebiger Pfad aus der Oberfläche.
+#[tauri::command(async)]
+pub fn usb_sichern(zustand: State<'_, AppZustand>, laufwerk: String) -> Result<Sicherung, String> {
+    // Stick inzwischen abgezogen: erwartet, kommt nicht ins Protokoll
+    let lw = laufwerke::finden(&laufwerk).ok_or(STICK_WEG)?;
+    // Wird der Stick mittendrin abgezogen, kein Windows-Fenster „Kein Datenträger“
+    let _still = laufwerke::OhneFehlerfenster::an();
+    let r = zustand.mit_sitzung(|s| {
+        Ok(usb_sichern_in(&s.conn, &zustand.daten_ordner, &lw.wurzel(), chrono::Local::now().date_naive()).map_err(|f| match f {
+            UsbFehler::Sicherung(e) => match erwarteter_usb_fehler(&e) {
+                Some(text) => UsbMeldung::Erwartet(text.into()),
+                None if laufwerke::finden(&lw.buchstabe).is_none() => UsbMeldung::Erwartet(STICK_WEG.into()),
+                None => UsbMeldung::Unerwartet(e.to_string()),
+            },
+            UsbFehler::Datum(text) => UsbMeldung::Unerwartet(text),
+        }))
+    });
+    match r {
+        Ok(Ok(s)) => Ok(s),
+        Ok(Err(UsbMeldung::Erwartet(text))) => Err(text),
+        Ok(Err(UsbMeldung::Unerwartet(text))) => zustand.mitschreiben("usb sicherung", Err(text)),
+        Err(e) => zustand.mitschreiben("usb sicherung", Err(e)),
+    }
+}
+
+const STICK_WEG: &str = "Der USB-Stick ist nicht mehr da. Bitte steck ihn wieder ein und versuch es noch einmal.";
+
+#[derive(Debug)]
+enum UsbFehler {
+    Sicherung(db::DbFehler),
+    Datum(String),
+}
+
+/// Erwartet (voll, schreibgeschützt, abgezogen): verständliche Meldung, nicht ins Protokoll.
+enum UsbMeldung {
+    Erwartet(String),
+    Unerwartet(String),
+}
+
+/// Meldung für Fehler, die am Stick liegen und nicht am Programm; `None` für alles andere.
+fn erwarteter_usb_fehler(e: &db::DbFehler) -> Option<&'static str> {
+    use rusqlite::ErrorCode;
+    use std::io::ErrorKind;
+    const VOLL: &str = "Auf dem USB-Stick ist nicht genug Platz. Lösch dort alte Dateien oder nimm einen anderen Stick.";
+    const GESCHUETZT: &str =
+        "Auf den USB-Stick lässt sich nicht schreiben. Vielleicht ist er schreibgeschützt: Manche Sticks haben dafür einen kleinen Schieber an der Seite.";
+    match e {
+        db::DbFehler::Datei(io) => match io.kind() {
+            ErrorKind::StorageFull => Some(VOLL),
+            ErrorKind::ReadOnlyFilesystem | ErrorKind::PermissionDenied => Some(GESCHUETZT),
+            _ => None,
+        },
+        db::DbFehler::Sql(s) => match s.sqlite_error_code() {
+            Some(ErrorCode::DiskFull) => Some(VOLL),
+            Some(ErrorCode::ReadOnly) => Some(GESCHUETZT),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn usb_sichern_in(conn: &Connection, daten_ordner: &std::path::Path, wurzel: &std::path::Path, tag: chrono::NaiveDate) -> Result<Sicherung, UsbFehler> {
+    let sicherung = db::auf_laufwerk_sichern(conn, daten_ordner, wurzel, tag).map_err(UsbFehler::Sicherung)?;
+    conn.execute(
+        "INSERT INTO einstellung (schluessel, wert) VALUES (?1, ?2) ON CONFLICT(schluessel) DO UPDATE SET wert = excluded.wert",
+        [USB_SICHERUNG_AM, &tag.format("%Y-%m-%d").to_string()],
+    )
+    .map_err(|e| UsbFehler::Datum(format!("Die Sicherung liegt auf dem Stick, aber das Datum ließ sich nicht merken: {e}")))?;
+    Ok(sicherung)
+}
+
 /// Fehler aus der Oberfläche (Absturz, unbehandelte Promise) ins Protokoll; scheitert nie.
 #[tauri::command(async)]
 pub fn fehler_melden(zustand: State<'_, AppZustand>, quelle: String, meldung: String, stapel: Option<String>) {
@@ -450,6 +532,69 @@ mod tests {
         neu_anlegen(&pfad, |f| f.write_all(b"ganz")).unwrap();
         assert!(neu_anlegen(&pfad, |_| Err(std::io::Error::other("x"))).is_err());
         assert_eq!(std::fs::read(&pfad).unwrap(), b"ganz");
+    }
+
+    #[test]
+    fn usb_sicherung_merkt_sich_den_tag() {
+        let daten = tempfile::tempdir().unwrap();
+        let stick = tempfile::tempdir().unwrap();
+        let key: DbKey = [3u8; 32];
+        let mut conn = db::anlegen(&daten.path().join(DB_DATEI), &key).unwrap();
+        db::migrieren(&mut conn).unwrap();
+        std::fs::write(daten.path().join(SCHLUESSEL_DATEI), "{}").unwrap();
+        let am = |conn: &Connection| -> Option<String> {
+            conn.query_row("SELECT wert FROM einstellung WHERE schluessel = ?1", [USB_SICHERUNG_AM], |r| r.get(0)).ok()
+        };
+        assert_eq!(am(&conn), None);
+        let tag = chrono::NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+        let s = usb_sichern_in(&conn, daten.path(), stick.path(), tag).unwrap();
+        assert_eq!(s.datei, "vermoegensblick_2026-12-15.db");
+        assert_eq!(am(&conn).as_deref(), Some("2026-12-15"));
+        usb_sichern_in(&conn, daten.path(), stick.path(), tag.succ_opt().unwrap()).unwrap();
+        assert_eq!(am(&conn).as_deref(), Some("2026-12-16"));
+
+        // Scheitert die Sicherung, bleibt das alte Datum stehen
+        let kein_laufwerk = daten.path().join("abgezogen");
+        std::fs::write(&kein_laufwerk, b"").unwrap();
+        assert!(usb_sichern_in(&conn, daten.path(), &kein_laufwerk, tag.succ_opt().unwrap().succ_opt().unwrap()).is_err());
+        assert_eq!(am(&conn).as_deref(), Some("2026-12-16"));
+    }
+
+    #[test]
+    fn abbruch_laesst_die_vorige_usb_sicherung_heil() {
+        let daten = tempfile::tempdir().unwrap();
+        let stick = tempfile::tempdir().unwrap();
+        let key: DbKey = [4u8; 32];
+        let mut conn = db::anlegen(&daten.path().join(DB_DATEI), &key).unwrap();
+        db::migrieren(&mut conn).unwrap();
+        std::fs::write(daten.path().join(SCHLUESSEL_DATEI), "{}").unwrap();
+        let tag = chrono::NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+        let s = usb_sichern_in(&conn, daten.path(), stick.path(), tag).unwrap();
+        let datei = stick.path().join(db::USB_ORDNER).join(&s.datei);
+        let vorher = std::fs::read(&datei).unwrap();
+
+        // Am selben Tag neuer Stand, aber die Schlüsseldatei lässt sich nicht kopieren: Abbruch mittendrin
+        conn.execute("INSERT INTO konto (profil_id, bank, name) VALUES (1, 'Sparkasse', 'Tagesgeld')", []).unwrap();
+        std::fs::remove_file(daten.path().join(SCHLUESSEL_DATEI)).unwrap();
+        assert!(usb_sichern_in(&conn, daten.path(), stick.path(), tag).is_err());
+        assert_eq!(std::fs::read(&datei).unwrap(), vorher, "die vorige Sicherung bleibt unverändert");
+        assert!(db::oeffnen(&datei, &key).is_ok());
+    }
+
+    #[test]
+    fn voller_oder_geschuetzter_stick_ist_erwartet() {
+        use std::io::{Error, ErrorKind};
+        let io = |k: ErrorKind| db::DbFehler::Datei(Error::from(k));
+        assert!(erwarteter_usb_fehler(&io(ErrorKind::StorageFull)).unwrap().contains("nicht genug Platz"));
+        assert!(erwarteter_usb_fehler(&io(ErrorKind::ReadOnlyFilesystem)).unwrap().contains("schreibgeschützt"));
+        assert!(erwarteter_usb_fehler(&io(ErrorKind::PermissionDenied)).unwrap().contains("schreibgeschützt"));
+        let sql = |code: i32| db::DbFehler::Sql(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None));
+        assert!(erwarteter_usb_fehler(&sql(rusqlite::ffi::SQLITE_FULL)).unwrap().contains("nicht genug Platz"));
+        assert!(erwarteter_usb_fehler(&sql(rusqlite::ffi::SQLITE_READONLY)).unwrap().contains("schreibgeschützt"));
+        // Alles andere ist unerwartet und kommt ins Protokoll
+        assert!(erwarteter_usb_fehler(&io(ErrorKind::InvalidData)).is_none());
+        assert!(erwarteter_usb_fehler(&sql(rusqlite::ffi::SQLITE_CORRUPT)).is_none());
+        assert!(erwarteter_usb_fehler(&db::DbFehler::FalscherSchluessel).is_none());
     }
 
     #[test]

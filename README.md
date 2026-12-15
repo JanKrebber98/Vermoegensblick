@@ -19,7 +19,9 @@ Jira-Board.
   Wiederherstellungscode zum Ausdrucken, automatische Sperre. Die App hat keine Netzwerkrechte
   und keine Plugins außer „nur ein Fenster“.
 - **Sicherungen:** automatisch beim Start (älter als 20 Stunden), Aufbewahrung 30 Tage
-  + 12 Monate, eigene Sicherung vor jeder Datenbank-Migration.
+  + 12 Monate, eigene Sicherung vor jeder Datenbank-Migration. Knopf „Auf USB-Stick sichern“
+  (verschlüsselte Kopie mit `schluessel.json` im Ordner `Vermoegensblick-Sicherung` auf dem Stick),
+  Hinweis auf der Übersicht, wenn die letzte USB-Sicherung mehr als 30 Tage her ist.
 - **Anlagen erfassen:** Konten, Klassen, Typen und eigene Felder frei anlegbar. Startvorschläge sind nur
   Vorschläge. Käufe und Verkäufe je Anlage entweder einfach (Stückzahl + Kaufwert) oder genau
   (einzelne Buchungen). Rückgängig und Papierkorb für jede Änderung.
@@ -40,7 +42,7 @@ Jira-Board.
 | 1 | Grundgerüst, verschlüsselte Datenbank, Passwort, Migrationen | fertig |
 | 2 | Anlagearten, Konten, Anlegen, Werte-Assistent, Buchungen, Rechenregeln | fertig, Test mit dem Nutzer offen |
 | 3 | Übersicht, Meine Anlagen, Verlauf, Zeitraum, Vergleich, Zinsen | fertig |
-| 4 | Rebalancing, USB-Sicherung, Wiederherstellen, Export, PDF-Bericht | Rebalancing fertig, Rest offen |
+| 4 | Rebalancing, USB-Sicherung, Wiederherstellen, Export, PDF-Bericht | Rebalancing und USB-Sicherung fertig, Rest offen |
 | 5 | Feinschliff mit dem Nutzer, Hilfe in der App | offen |
 | 6 | Zusatzfunktionen | offen |
 
@@ -131,6 +133,9 @@ Die Daten liegen in `Dokumente\Vermögensblick\Daten`:
 | `Sicherungen\` | automatische Sicherungen, jeweils mit Kopie von `schluessel.json` |
 | `Sicherungen\Vor Updates\` | Sicherungen vor jeder Datenbank-Migration, die letzten fünf |
 
+Auf dem USB-Stick liegt `Vermoegensblick-Sicherung\vermoegensblick_JJJJ-MM-TT.db` (eine je Tag,
+am selben Tag ersetzt) mit `schluessel.json` daneben.
+
 `vermoegensblick.db` ist ohne `schluessel.json` nicht zu öffnen. Wer Daten von Hand kopiert,
 nimmt immer beide Dateien mit. Fehlt `schluessel.json` oder ist sie beschädigt, liest das
 Programm automatisch die Kopie aus `Sicherungen\`.
@@ -147,6 +152,7 @@ Tauri 2 (Rust) hinten, React/TypeScript mit Mantine und Mantine Charts vorn.
 | `src-tauri/src/crypto.rs` | Schlüsselverwaltung (Argon2id + XChaCha20-Poly1305) |
 | `src-tauri/src/db.rs` | Öffnen, Migrationen, Sicherungen, allgemeine Abfragen |
 | `src-tauri/src/befehle.rs` | Tauri-Befehle, die die Oberfläche aufrufen kann |
+| `src-tauri/src/laufwerke.rs` | USB-Sticks finden (Windows-Schnittstelle direkt, ohne Plugin) |
 | `src-tauri/src/protokoll.rs` | Fehlerprotokoll, entfernt Zahlen, Namen und Pfade |
 | `src-tauri/migrations/` | SQL-Migrationen; nur hinten anhängen, nie ändern |
 | `src-tauri/examples/beispiel.rs` | erzeugt die Beispiel-Datenbank |

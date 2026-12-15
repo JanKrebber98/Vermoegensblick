@@ -1,6 +1,7 @@
 mod befehle;
 pub mod crypto;
 pub mod db;
+pub mod laufwerke;
 pub mod protokoll;
 
 use tauri::Manager;
@@ -47,6 +48,8 @@ pub fn run() {
             befehle::ausfuehren,
             befehle::sichern,
             befehle::sicherungen,
+            befehle::usb_laufwerke,
+            befehle::usb_sichern,
             befehle::sperren,
             befehle::fehler_melden,
         ])

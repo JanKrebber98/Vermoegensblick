@@ -43,6 +43,8 @@ export type Hinweis =
   | ({ art: "festgeld_faellig" } & FestgeldHinweis)
   | ({ art: "festgeld_bald"; tage: number } & FestgeldHinweis)
   | { art: "aktualisierung"; seit: string; tage: number }
+  /** `seit`/`tage` `null`: noch nie auf einen USB-Stick gesichert */
+  | { art: "usb_sicherung"; seit: string | null; tage: number | null }
   | { art: "einlagensicherung"; bank: string; cent: number };
 
 export interface Uebersicht {
@@ -64,6 +66,8 @@ export interface Uebersicht {
 export const FAELLIG_VORLAUF_TAGE = 30;
 /** Hinweis „lange nicht aktualisiert“ nach so vielen Tagen. */
 export const AKTUALISIERUNG_NACH_TAGEN = 45;
+/** Hinweis „lange nicht auf USB-Stick gesichert“ nach so vielen Tagen (KAN-68). */
+export const USB_SICHERUNG_NACH_TAGEN = 30;
 /** Grenze der Einlagensicherung je Bank in Cent (100.000 €). */
 export const EINLAGENSICHERUNG_CENT = 10_000_000;
 
@@ -115,12 +119,14 @@ class Summe {
  * Alles für den Reiter „Übersicht“. `letzteAktualisierung`: Datum des letzten Werte-Assistenten oder `null`.
  * `zeitraum` (KAN-312): Werte gelten am Stichtag, die Veränderung von Vortag bis Stichtag; ohne Angabe das
  * laufende Jahr bis heute. Die Hinweise gelten immer für heute.
+ * `letzteUsbSicherung` (KAN-68): Tag der letzten USB-Sicherung, `null` = noch nie; ohne Angabe kein Hinweis dazu.
  */
 export function uebersichtBerechnen(
   anlagen: readonly UebersichtAnlage[],
   heute: string,
   letzteAktualisierung: string | null,
   zeitraum: { vortag: string; stichtag: string } = { vortag: `${Number(heute.slice(0, 4)) - 1}-12-31`, stichtag: heute },
+  letzteUsbSicherung?: string | null,
 ): Uebersicht {
   const { vortag, stichtag } = zeitraum;
   const seitPflege = new Summe();
@@ -175,7 +181,7 @@ export function uebersichtBerechnen(
     imZeitraum: imZeitraum.ergebnis(),
     kacheln,
     ohneWert,
-    hinweise: hinweiseBerechnen(anlagen, heute, letzteAktualisierung, einlagenHeute(anlagen, heute)),
+    hinweise: hinweiseBerechnen(anlagen, heute, letzteAktualisierung, einlagenHeute(anlagen, heute), letzteUsbSicherung),
   };
 }
 
@@ -198,6 +204,7 @@ function hinweiseBerechnen(
   heute: string,
   letzteAktualisierung: string | null,
   einlagen: Map<string, { bank: string; euro: Dezimal }>,
+  letzteUsbSicherung: string | null | undefined,
 ): Hinweis[] {
   const laufend = anlagen.map((x) => x.daten).filter((a) => a.position.beendet_am === null);
   const faellig: Hinweis[] = [];
@@ -230,6 +237,15 @@ function hinweiseBerechnen(
   if (laufend.length > 0 && seit !== null) {
     const tage = tageZwischen(seit, heute);
     if (tage > AKTUALISIERUNG_NACH_TAGEN) hinweise.push({ art: "aktualisierung", seit, tage });
+  }
+
+  // Erst wenn es etwas zu sichern gibt: noch nie oder vor mehr als 30 Tagen auf einen USB-Stick gesichert
+  if (laufend.length > 0 && letzteUsbSicherung !== undefined) {
+    if (letzteUsbSicherung === null) hinweise.push({ art: "usb_sicherung", seit: null, tage: null });
+    else {
+      const tage = tageZwischen(letzteUsbSicherung, heute);
+      if (tage > USB_SICHERUNG_NACH_TAGEN) hinweise.push({ art: "usb_sicherung", seit: letzteUsbSicherung, tage });
+    }
   }
 
   for (const { bank, euro } of einlagen.values()) {

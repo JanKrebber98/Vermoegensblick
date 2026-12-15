@@ -1,12 +1,96 @@
 import { useEffect, useState } from "react";
 import { Alert, Button, Group, Paper, PasswordInput, Stack, Table, Text, Title } from "@mantine/core";
-import { db, fehlertext, type Sicherung } from "../lib/db";
-import { CODE_BESTAETIGT, einstellungSchreiben } from "../lib/einstellungen";
+import { db, fehlertext, type Laufwerk, type Sicherung } from "../lib/db";
+import { CODE_BESTAETIGT, einstellungLesen, einstellungSchreiben, USB_SICHERUNG_AM } from "../lib/einstellungen";
+import { zeigeDatum } from "../lib/rechnen/anzeige";
 import { CodeAnzeige } from "./CodeAnzeige";
 import { Papierkorb } from "./Papierkorb";
 import { Anlagearten } from "./Anlagearten";
 import { Konten } from "./Konten";
 import { Zielquoten } from "./Zielquoten";
+
+const laufwerkName = (l: Laufwerk) => (l.name ? `„${l.name}“ (${l.buchstabe})` : `USB-Stick (${l.buchstabe})`);
+
+/**
+ * Knopf „Auf USB-Stick sichern“ (KAN-68): Steckt genau ein Stick, wird direkt dorthin gesichert,
+ * bei mehreren wählt man den Stick aus, ohne Stick kommt die Bitte, ihn einzustecken.
+ */
+function UsbSicherung() {
+  const [zuletzt, setZuletzt] = useState<string | null>(null);
+  const [auswahl, setAuswahl] = useState<Laufwerk[] | null>(null);
+  const [meldung, setMeldung] = useState<{ farbe: string; text: string } | null>(null);
+  const [laeuft, setLaeuft] = useState(false);
+
+  const datumLaden = () => einstellungLesen(USB_SICHERUNG_AM).then(setZuletzt).catch(() => {});
+  useEffect(() => { datumLaden(); }, []);
+
+  async function sichernAuf(l: Laufwerk) {
+    setAuswahl(null);
+    setLaeuft(true);
+    try {
+      await db.usbSichern(l.buchstabe);
+      setMeldung({
+        farbe: "green",
+        text: `Gesichert auf ${laufwerkName(l)} im Ordner „Vermoegensblick-Sicherung“. Du kannst den Stick jetzt abziehen.`,
+      });
+      await datumLaden();
+    } catch (e) {
+      setMeldung({ farbe: "red", text: `Die Sicherung auf den USB-Stick hat nicht geklappt: ${fehlertext(e)}` });
+    } finally {
+      setLaeuft(false);
+    }
+  }
+
+  async function starten() {
+    if (laeuft) return;
+    setMeldung(null);
+    setAuswahl(null);
+    setLaeuft(true);
+    let sticks: Laufwerk[];
+    try {
+      sticks = await db.usbLaufwerke();
+    } catch (e) {
+      setMeldung({ farbe: "red", text: `Die USB-Sticks ließen sich nicht suchen: ${fehlertext(e)}` });
+      setLaeuft(false);
+      return;
+    }
+    setLaeuft(false);
+    if (sticks.length === 0) {
+      setMeldung({ farbe: "yellow", text: "Bitte steck den USB-Stick ein und klick dann noch einmal auf „Auf USB-Stick sichern“." });
+    } else if (sticks.length === 1) {
+      await sichernAuf(sticks[0]);
+    } else {
+      setAuswahl(sticks);
+    }
+  }
+
+  return (
+    <Paper withBorder p="lg">
+      <Title order={3} mb="xs">Sicherung auf dem USB-Stick</Title>
+      <Text c="dimmed" mb="md">
+        Eine Kopie deiner Daten auf einem USB-Stick hilft, wenn der Computer kaputtgeht. Die Kopie ist mit deinem
+        Passwort verschlüsselt: Wer den Stick findet, kann nichts lesen. Am besten einmal im Monat.
+      </Text>
+      <Stack align="flex-start">
+        <Text>{zuletzt ? `Zuletzt auf USB-Stick gesichert am ${zeigeDatum(zuletzt)}.` : "Noch nie auf einen USB-Stick gesichert."}</Text>
+        <Button size="md" loading={laeuft} onClick={starten}>Auf USB-Stick sichern</Button>
+        {auswahl && (
+          <Stack gap="xs">
+            <Text>Es stecken mehrere USB-Sticks. Auf welchen soll die Sicherung?</Text>
+            <Group>
+              {auswahl.map((l) => (
+                <Button key={l.buchstabe} variant="default" onClick={() => sichernAuf(l)}>
+                  {laufwerkName(l)}
+                </Button>
+              ))}
+            </Group>
+          </Stack>
+        )}
+        {meldung && <Alert color={meldung.farbe}>{meldung.text}</Alert>}
+      </Stack>
+    </Paper>
+  );
+}
 
 function Sicherungen() {
   const [liste, setListe] = useState<Sicherung[]>([]);
@@ -38,7 +122,7 @@ function Sicherungen() {
       {meldung && <Alert color={meldung.farbe} mb="md">{meldung.text}</Alert>}
       <Text c="dimmed" mb="sm">
         Das Programm sichert sich beim Start selbst, wenn die letzte Sicherung älter als 20 Stunden ist.
-        Wiederherstellen und Sichern auf einen USB-Stick kommen mit einer der nächsten Versionen.
+        Wiederherstellen kommt mit einer der nächsten Versionen.
       </Text>
       <Table fz="md">
         <Table.Tbody>
@@ -160,7 +244,12 @@ export function Einstellungen({ seite, codeGeaendert }: { seite: EinstellungsSei
       {seite === "konten" && <Konten />}
       {seite === "anlagearten" && <Anlagearten />}
       {seite === "zielquoten" && <Zielquoten />}
-      {seite === "sicherung" && <Sicherungen />}
+      {seite === "sicherung" && (
+        <>
+          <UsbSicherung />
+          <Sicherungen />
+        </>
+      )}
       {seite === "papierkorb" && <Papierkorb />}
       {seite === "passwort" && (
         <>

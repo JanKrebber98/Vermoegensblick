@@ -23,6 +23,14 @@ export interface Sicherung {
   groesse: number;
 }
 
+/** Eingesteckter USB-Stick (KAN-68). */
+export interface Laufwerk {
+  /** z. B. „E:“ */
+  buchstabe: string;
+  /** Name des Datenträgers; leer, wenn keiner vergeben ist */
+  name: string;
+}
+
 export interface Ergebnis {
   aenderungen: number;
   letzte_id: number;
@@ -61,6 +69,9 @@ export const db = {
 
   sichern: () => invoke<Sicherung>("sichern"),
   sicherungen: () => invoke<Sicherung[]>("sicherungen"),
+  usbLaufwerke: () => invoke<Laufwerk[]>("usb_laufwerke"),
+  /** Sichert auf den Stick und merkt sich den Tag (Einstellung `usb_sicherung_am`). */
+  usbSichern: (laufwerk: string) => invoke<Sicherung>("usb_sichern", { laufwerk }),
 };
 
 /** Fehlertext aus einem abgelehnten Tauri-Aufruf. */
