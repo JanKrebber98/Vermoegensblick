@@ -9,10 +9,9 @@
 //! Ablage: auf dem ersten eingesteckten USB-Stick, sonst auf dem Desktop; nie wird eine
 //! vorhandene Datei überschrieben (`Fehlerbericht_JJJJ-MM-TT_2.txt` usw.).
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use crate::protokoll;
+use crate::{ablage, protokoll};
 
 /// Länger als ein paar Sätze muss die Beschreibung nicht sein.
 pub const MAX_BESCHREIBUNG: usize = 1_000;
@@ -21,7 +20,6 @@ const MAX_MELDUNG: usize = 1_000;
 pub const MAX_EINTRAEGE: usize = 20;
 /// Obergrenze für den gespeicherten Text (das Protokoll selbst ist auf 1 MB begrenzt).
 pub const MAX_TEXT: usize = 200_000;
-const MAX_NUMMER: u32 = 99;
 
 pub struct Angaben<'a> {
     pub zeit: &'a str,
@@ -106,29 +104,12 @@ pub fn text(a: &Angaben) -> String {
 }
 
 pub fn dateiname(tag: chrono::NaiveDate, nummer: u32) -> String {
-    let datum = tag.format("%Y-%m-%d");
-    if nummer <= 1 { format!("Fehlerbericht_{datum}.txt") } else { format!("Fehlerbericht_{datum}_{nummer}.txt") }
+    ablage::dateiname("Fehlerbericht", "txt", tag, nummer)
 }
 
-/// Legt den Bericht im Ordner an, ohne eine vorhandene Datei zu überschreiben. Für Windows-Editor:
-/// UTF-8 mit BOM und `\r\n`. Scheitert das Schreiben, bleibt keine halbe Datei liegen.
+/// Legt den Bericht im Ordner an, ohne eine vorhandene Datei zu überschreiben (siehe `ablage`).
 pub fn speichern_in(ordner: &Path, tag: chrono::NaiveDate, text: &str) -> std::io::Result<PathBuf> {
-    let inhalt = format!("\u{FEFF}{}", text.replace("\r\n", "\n").replace('\n', "\r\n"));
-    for nummer in 1..=MAX_NUMMER {
-        let pfad = ordner.join(dateiname(tag, nummer));
-        let mut f = match std::fs::OpenOptions::new().write(true).create_new(true).open(&pfad) {
-            Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
-        };
-        if let Err(e) = f.write_all(inhalt.as_bytes()).and_then(|_| f.sync_all()) {
-            drop(f);
-            let _ = std::fs::remove_file(&pfad);
-            return Err(e);
-        }
-        return Ok(pfad);
-    }
-    Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "zu viele Fehlerberichte an diesem Tag"))
+    ablage::textdatei_anlegen(ordner, "Fehlerbericht", "txt", tag, text)
 }
 
 #[cfg(windows)]
@@ -305,7 +286,7 @@ mod tests {
     fn nach_neunundneunzig_berichten_am_tag_ist_schluss() {
         let ordner = tempfile::tempdir().unwrap();
         let tag = chrono::NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
-        for n in 1..=MAX_NUMMER {
+        for n in 1..=ablage::MAX_NUMMER {
             std::fs::write(ordner.path().join(dateiname(tag, n)), "alt").unwrap();
         }
         assert!(speichern_in(ordner.path(), tag, "neu").is_err());

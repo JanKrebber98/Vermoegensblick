@@ -12,7 +12,7 @@ use tauri::State;
 use crate::crypto::{self, DbKey, Schluesseldatei};
 use crate::db::{self, Befehl, Ergebnis, Sicherung, DB_DATEI, SCHLUESSEL_DATEI, SICHERUNGS_ORDNER};
 use crate::laufwerke::{self, Laufwerk};
-use crate::{fehlerbericht, protokoll};
+use crate::{ablage, fehlerbericht, protokoll};
 
 pub struct Sitzung {
     pub conn: Connection,
@@ -624,6 +624,92 @@ fn fehlerbericht_ablegen(
     Ok(BerichtGespeichert { datei: name(&p), ort: BerichtOrt::Desktop })
 }
 
+/// Export-Ordner (KAN-70, Entscheidung Jan 15.12.2026): neben dem Daten-Ordner, also
+/// `Dokumente\Vermögensblick\Export`.
+fn export_ordner_von(daten_ordner: &std::path::Path) -> PathBuf {
+    daten_ordner.parent().unwrap_or(daten_ordner).join("Export")
+}
+
+/// Obergrenze für eine Export-Datei (eine Zeile je Anlage; mehr ist ein Fehler der Oberfläche).
+const MAX_EXPORT: usize = 20_000_000;
+const EXPORT_STAMM: &str = "Vermoegen";
+
+#[derive(Serialize, Debug)]
+pub struct ExportGespeichert {
+    datei: String,
+    ordner: String,
+}
+
+/// Wo der Export landet, zum Anzeigen vor dem Speichern.
+#[tauri::command]
+pub fn export_ordner(zustand: State<'_, AppZustand>) -> String {
+    export_ordner_von(&zustand.daten_ordner).display().to_string()
+}
+
+/// Speichert die CSV-Datei als `Vermoegen_JJJJ-MM-TT.csv` im Export-Ordner (nie überschreiben).
+#[tauri::command(async)]
+pub fn export_speichern(zustand: State<'_, AppZustand>, text: String) -> Result<ExportGespeichert, String> {
+    let r = export_ablegen(&export_ordner_von(&zustand.daten_ordner), &text, chrono::Local::now().date_naive());
+    zustand.melden("export", r)
+}
+
+fn export_ablegen(ordner: &std::path::Path, text: &str, tag: chrono::NaiveDate) -> Result<ExportGespeichert, Meldung> {
+    if text.len() > MAX_EXPORT {
+        return Err(Meldung::Unerwartet(format!("Export zu groß ({} Bytes)", text.len())));
+    }
+    let gespeichert = std::fs::create_dir_all(ordner).and_then(|_| ablage::textdatei_anlegen(ordner, EXPORT_STAMM, "csv", tag, text));
+    let p = gespeichert.map_err(|e| match e.kind() {
+        std::io::ErrorKind::StorageFull => Meldung::Erwartet("Auf der Festplatte ist nicht genug Platz für den Export.".into()),
+        std::io::ErrorKind::AlreadyExists => {
+            Meldung::Erwartet("Heute sind schon 99 Exporte gespeichert. Lösch alte Dateien im Export-Ordner und versuch es dann noch einmal.".into())
+        }
+        _ => Meldung::Unerwartet(format!("Export nicht gespeichert: {e}")),
+    })?;
+    Ok(ExportGespeichert {
+        datei: p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        ordner: ordner.display().to_string(),
+    })
+}
+
+/// Nur ein Dateiname, wie `export_speichern` ihn vergibt: kein Pfad, keine fremde Datei.
+fn ist_exportname(datei: &str) -> bool {
+    datei.starts_with(&format!("{EXPORT_STAMM}_"))
+        && datei.ends_with(".csv")
+        && datei.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        && !datei.contains("..")
+}
+
+/// `/select,"Pfad"` genau so an den Explorer: Er trennt sonst an Kommas im Pfad, und die übliche
+/// Maskierung setzt die Anführungszeichen um das ganze Argument statt um den Pfad. Der Pfad kommt aus dem
+/// Programm (Export-Ordner + geprüfter Dateiname) und kann kein `"` enthalten.
+#[cfg(windows)]
+fn explorer_argument<'a>(explorer: &'a mut std::process::Command, datei: &std::path::Path) -> &'a mut std::process::Command {
+    use std::os::windows::process::CommandExt;
+    explorer.raw_arg(format!("/select,\"{}\"", datei.display()))
+}
+
+#[cfg(not(windows))]
+fn explorer_argument<'a>(explorer: &'a mut std::process::Command, datei: &std::path::Path) -> &'a mut std::process::Command {
+    explorer.arg(datei)
+}
+
+/// Öffnet den Export-Ordner im Explorer, mit der Datei markiert, wenn sie angegeben ist und existiert.
+#[tauri::command]
+pub fn export_zeigen(zustand: State<'_, AppZustand>, datei: Option<String>) -> Result<(), String> {
+    let ordner = export_ordner_von(&zustand.daten_ordner);
+    let r = (|| {
+        std::fs::create_dir_all(&ordner).map_err(|e| format!("Export-Ordner nicht anlegbar: {e}"))?;
+        let mut explorer = std::process::Command::new("explorer.exe");
+        match datei.filter(|d| ist_exportname(d)).map(|d| ordner.join(d)).filter(|p| p.is_file()) {
+            Some(p) => explorer_argument(&mut explorer, &p),
+            None => explorer.arg(&ordner),
+        };
+        // Der Explorer meldet auch bei Erfolg oft Code 1: nur ein Startfehler zählt
+        explorer.spawn().map(|_| ()).map_err(|e| format!("Explorer nicht gestartet: {e}"))
+    })();
+    zustand.mitschreiben("export zeigen", r)
+}
+
 #[tauri::command]
 pub fn sperren(zustand: State<'_, AppZustand>) -> Result<(), String> {
     *sperre(&zustand.sitzung)? = None;
@@ -1220,5 +1306,35 @@ mod tests {
         assert!(unerwartet(fehlerbericht_ablegen("x", tag, None, None)).contains("Desktop"));
         let lang = "x".repeat(fehlerbericht::MAX_TEXT + 1);
         assert!(unerwartet(fehlerbericht_ablegen(&lang, tag, None, Some(ordner.path().to_path_buf()))).contains("zu lang"));
+    }
+
+    #[test]
+    fn export_im_ordner_neben_den_daten_ohne_ueberschreiben() {
+        let wurzel = tempfile::tempdir().unwrap();
+        let daten = wurzel.path().join("Daten");
+        let ordner = export_ordner_von(&daten);
+        assert_eq!(ordner, wurzel.path().join("Export"));
+        let tag = chrono::NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+        let a = export_ablegen(&ordner, "Anlage;Wert\nFonds;1,00", tag).unwrap();
+        let b = export_ablegen(&ordner, "x", tag).unwrap();
+        assert_eq!(a.datei, "Vermoegen_2026-12-15.csv");
+        assert_eq!(b.datei, "Vermoegen_2026-12-15_2.csv");
+        assert_eq!(std::fs::read(ordner.join(&a.datei)).unwrap(), "\u{FEFF}Anlage;Wert\r\nFonds;1,00".as_bytes());
+        let lang = "x".repeat(MAX_EXPORT + 1);
+        assert!(unerwartet(export_ablegen(&ordner, &lang, tag)).contains("zu groß"));
+        // Nach 99 Dateien an einem Tag: verständliche Meldung, nicht ins Protokoll
+        for n in 3..=ablage::MAX_NUMMER {
+            std::fs::write(ordner.join(ablage::dateiname(EXPORT_STAMM, "csv", tag, n)), "x").unwrap();
+        }
+        assert!(erwartet(export_ablegen(&ordner, "x", tag)).contains("99 Exporte"));
+    }
+
+    #[test]
+    fn explorer_bekommt_nur_eigene_exportnamen() {
+        assert!(ist_exportname("Vermoegen_2026-12-15.csv"));
+        assert!(ist_exportname("Vermoegen_2026-12-15_2.csv"));
+        for fremd in [r"..\Daten\vermoegensblick.db", "Vermoegen_..csv", "Vermoegen_x.csv\\..\\a.csv", "C:\\Windows\\a.csv", "schluessel.json", "Vermoegen_1.csv,/e"] {
+            assert!(!ist_exportname(fremd), "{fremd}");
+        }
     }
 }

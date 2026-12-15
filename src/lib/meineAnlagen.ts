@@ -319,7 +319,7 @@ function summieren(zeilen: readonly Zeile[], vermoegen: Dezimal, schuld: boolean
 }
 
 /** Spalten in der Reihenfolge der Typen, darin der Felder; gleicher Name (ohne Groß/klein) und Feldart → eine Spalte. */
-function feldSpalten(felder: readonly FeldInfo[], typen: readonly TypInfo[]): FeldSpalte[] {
+export function feldSpalten(felder: readonly FeldInfo[], typen: readonly TypInfo[]): FeldSpalte[] {
   const spalten = new Map<string, { name: string; feldart: FeldInfo["feldart"]; feldJeTyp: Map<number, number> }>();
   for (const typ of typen) {
     for (const f of felder.filter((x) => x.typ_id === typ.id).sort(nachReihenfolge)) {

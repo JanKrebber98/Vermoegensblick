@@ -42,6 +42,14 @@ export interface BerichtGespeichert {
   ort: BerichtOrt;
 }
 
+/** Gespeicherter Export (KAN-70) */
+export interface ExportGespeichert {
+  /** z. B. „Vermoegen_2026-12-15.csv“ */
+  datei: string;
+  /** Export-Ordner als Pfad zum Anzeigen */
+  ordner: string;
+}
+
 /** Ordner einer Sicherung (KAN-69) */
 export type SicherungsOrt = "automatisch" | "vor_update" | "vor_wiederherstellen";
 
@@ -106,6 +114,11 @@ export const db = {
     invoke<string>("fehlerbericht_vorschau", { beschreibung, meldung }),
   /** Speichert genau diesen Text auf dem USB-Stick, sonst auf dem Desktop. */
   fehlerberichtSpeichern: (text: string) => invoke<BerichtGespeichert>("fehlerbericht_speichern", { text }),
+  /** Pfad des Export-Ordners (`Dokumente\Vermögensblick\Export`). */
+  exportOrdner: () => invoke<string>("export_ordner"),
+  exportSpeichern: (text: string) => invoke<ExportGespeichert>("export_speichern", { text }),
+  /** Öffnet den Export-Ordner im Explorer, die Datei markiert. */
+  exportZeigen: (datei: string | null) => invoke<void>("export_zeigen", { datei }),
 };
 
 /** Liest nur aus einer Sicherung, mit denselben Abfragen wie für die offenen Daten (KAN-69). */
