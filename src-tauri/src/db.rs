@@ -91,6 +91,18 @@ pub fn ziel_schemaversion() -> usize {
     MIGRATIONEN.len()
 }
 
+/// Für Tests: eine Datenbank auf einem älteren Schemastand.
+#[cfg(test)]
+pub fn migrieren_bis(conn: &mut Connection, version: usize) -> Result<(), DbFehler> {
+    for (i, sql) in MIGRATIONEN.iter().enumerate().take(version) {
+        let tx = conn.transaction()?;
+        tx.execute_batch(sql)?;
+        tx.pragma_update(None, "user_version", (i + 1) as i64)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
 /// Spielt fehlende Migrationen ein, jede in einer eigenen Transaktion.
 pub fn migrieren(conn: &mut Connection) -> Result<usize, DbFehler> {
     let aktuell = schemaversion(conn)?;
@@ -142,17 +154,133 @@ pub fn sichern(conn: &Connection, daten_ordner: &Path, ziel_ordner: &Path) -> Re
 pub fn sichern_vor_migration(conn: &Connection, daten_ordner: &Path, von_version: usize) -> Result<Sicherung, DbFehler> {
     let ordner = daten_ordner.join(SICHERUNGS_ORDNER).join(VOR_UPDATE_ORDNER);
     let s = sichern_als(conn, daten_ordner, &ordner, &format!("vor_schema{}", von_version + 1))?;
-    let mut alte: Vec<_> = std::fs::read_dir(&ordner)?
+    kuerzen(&ordner, "vor_schema", BEHALTEN_VOR_UPDATE)?;
+    Ok(s)
+}
+
+/// Unterordner für den Stand vor einer Wiederherstellung (KAN-69). Eigener Ordner, damit die
+/// Tagesaufbewahrung ihn nicht verdrängt: Wer das Falsche wiederhergestellt hat, kommt so zurück.
+pub const VOR_WIEDERHERSTELLEN_ORDNER: &str = "Vor Wiederherstellen";
+const BEHALTEN_VOR_WIEDERHERSTELLEN: usize = 5;
+const VOR_WIEDERHERSTELLEN_PRAEFIX: &str = "vor_wiederherstellen";
+
+/// Sicherung des aktuellen Stands vor einer Wiederherstellung, die letzten fünf bleiben.
+pub fn sichern_vor_wiederherstellen(conn: &Connection, daten_ordner: &Path) -> Result<Sicherung, DbFehler> {
+    let ordner = daten_ordner.join(SICHERUNGS_ORDNER).join(VOR_WIEDERHERSTELLEN_ORDNER);
+    let s = sichern_als(conn, daten_ordner, &ordner, VOR_WIEDERHERSTELLEN_PRAEFIX)?;
+    // Aufräumen darf scheitern, die Sicherung ist trotzdem gültig
+    let _ = kuerzen(&ordner, VOR_WIEDERHERSTELLEN_PRAEFIX, BEHALTEN_VOR_WIEDERHERSTELLEN);
+    Ok(s)
+}
+
+/// Behält im Ordner die neuesten `behalten` Sicherungen mit diesem Präfix.
+fn kuerzen(ordner: &Path, praefix: &str, behalten: usize) -> Result<(), DbFehler> {
+    let mut alte: Vec<_> = std::fs::read_dir(ordner)?
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().to_string())
-        .filter(|n| n.starts_with("vor_schema") && n.ends_with(".db"))
+        .filter(|n| n.starts_with(praefix) && n.ends_with(".db"))
         .collect();
     // Der Zeitstempel steht am Ende des Namens: nach ihm sortieren, neueste zuerst.
     alte.sort_by(|a, b| zeit_aus_endung(b).cmp(&zeit_aus_endung(a)));
-    for name in alte.into_iter().skip(BEHALTEN_VOR_UPDATE) {
+    for name in alte.into_iter().skip(behalten) {
         let _ = std::fs::remove_file(ordner.join(name));
     }
-    Ok(s)
+    Ok(())
+}
+
+/// Wo eine Sicherung liegt (KAN-69): täglich/monatlich, vor einem Update, vor einer Wiederherstellung.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Ort {
+    Automatisch,
+    VorUpdate,
+    VorWiederherstellen,
+}
+
+impl Ort {
+    pub const ALLE: [Ort; 3] = [Ort::Automatisch, Ort::VorUpdate, Ort::VorWiederherstellen];
+
+    pub fn ordner(self, daten_ordner: &Path) -> PathBuf {
+        let s = daten_ordner.join(SICHERUNGS_ORDNER);
+        match self {
+            Ort::Automatisch => s,
+            Ort::VorUpdate => s.join(VOR_UPDATE_ORDNER),
+            Ort::VorWiederherstellen => s.join(VOR_WIEDERHERSTELLEN_ORDNER),
+        }
+    }
+
+    fn praefix(self) -> &'static str {
+        match self {
+            Ort::Automatisch => SICHERUNGS_PRAEFIX,
+            Ort::VorUpdate => "vor_schema",
+            Ort::VorWiederherstellen => VOR_WIEDERHERSTELLEN_PRAEFIX,
+        }
+    }
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct Eintrag {
+    pub ort: Ort,
+    pub datei: String,
+    pub zeitpunkt: String,
+    pub groesse: u64,
+}
+
+/// Alle Sicherungen aus allen drei Ordnern, neueste zuerst.
+pub fn alle_sicherungen(daten_ordner: &Path) -> Result<Vec<Eintrag>, DbFehler> {
+    let mut liste = Vec::new();
+    for ort in Ort::ALLE {
+        let ordner = ort.ordner(daten_ordner);
+        if !ordner.exists() {
+            continue;
+        }
+        for e in std::fs::read_dir(&ordner)? {
+            let e = e?;
+            if !e.file_type()?.is_file() {
+                continue;
+            }
+            let name = e.file_name().to_string_lossy().to_string();
+            if !name.starts_with(ort.praefix()) {
+                continue;
+            }
+            if let Some(zeit) = zeit_aus_endung(&name) {
+                liste.push(Eintrag {
+                    ort,
+                    datei: name,
+                    zeitpunkt: zeit.format("%Y-%m-%dT%H:%M:%S").to_string(),
+                    groesse: e.metadata()?.len(),
+                });
+            }
+        }
+    }
+    liste.sort_by(|a, b| b.zeitpunkt.cmp(&a.zeitpunkt));
+    Ok(liste)
+}
+
+/// Pfad einer Sicherung, nur wenn sie in der Liste steht: kein beliebiger Pfad aus der Oberfläche.
+pub fn sicherung_finden(daten_ordner: &Path, ort: Ort, datei: &str) -> Result<(PathBuf, Eintrag), DbFehler> {
+    alle_sicherungen(daten_ordner)?
+        .into_iter()
+        .find(|e| e.ort == ort && e.datei == datei)
+        .map(|e| (ort.ordner(daten_ordner).join(&e.datei), e))
+        .ok_or_else(|| DbFehler::Sonstiges("Diese Sicherung gibt es nicht mehr. Bitte die Liste neu öffnen.".into()))
+}
+
+/// Öffnet eine Sicherung nur zum Lesen.
+pub fn oeffnen_lesend(pfad: &Path, key: &DbKey) -> Result<Connection, DbFehler> {
+    if !pfad.exists() {
+        return Err(DbFehler::DateiFehlt(pfad.display().to_string()));
+    }
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    verbinden(Connection::open_with_flags(pfad, flags)?, key)
+}
+
+/// Wie `abfrage`, aber nur für Befehle, die nichts ändern (Lesen aus einer Sicherung).
+pub fn nur_lesen(conn: &Connection, befehl: &Befehl) -> Result<Vec<Map<String, JsonValue>>, DbFehler> {
+    if !conn.prepare(&befehl.sql)?.readonly() {
+        return Err(DbFehler::Sonstiges("Aus einer Sicherung wird nur gelesen.".into()));
+    }
+    abfrage(conn, befehl)
 }
 
 fn zeit_aus_endung(name: &str) -> Option<NaiveDateTime> {
@@ -605,6 +733,40 @@ mod tests {
         assert_eq!(anzahl, BEHALTEN_VOR_UPDATE);
         // In der normalen Liste tauchen sie nicht auf, die Aufbewahrung fasst sie nicht an.
         assert!(sicherungen_auflisten(&dir.path().join(SICHERUNGS_ORDNER)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn vor_wiederherstellen_eigener_ordner_die_letzten_fuenf() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = anlegen(&dir.path().join(DB_DATEI), &KEY).unwrap();
+        migrieren(&mut conn).unwrap();
+        sichern(&conn, dir.path(), &Ort::Automatisch.ordner(dir.path())).unwrap();
+        for _ in 0..7 {
+            sichern_vor_wiederherstellen(&conn, dir.path()).unwrap();
+        }
+        sichern_vor_migration(&conn, dir.path(), 1).unwrap();
+        let liste = alle_sicherungen(dir.path()).unwrap();
+        let anzahl = |ort: Ort| liste.iter().filter(|e| e.ort == ort).count();
+        assert_eq!(anzahl(Ort::VorWiederherstellen), BEHALTEN_VOR_WIEDERHERSTELLEN);
+        assert_eq!(anzahl(Ort::VorUpdate), 1);
+        assert_eq!(anzahl(Ort::Automatisch), 1);
+        // Neueste zuerst
+        assert!(liste.windows(2).all(|w| w[0].zeitpunkt >= w[1].zeitpunkt));
+        // Die Tagesaufbewahrung fasst sie nicht an
+        aufraeumen(&Ort::Automatisch.ordner(dir.path())).unwrap();
+        assert_eq!(alle_sicherungen(dir.path()).unwrap().len(), liste.len());
+    }
+
+    #[test]
+    fn sicherung_finden_nur_aus_der_liste() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = anlegen(&dir.path().join(DB_DATEI), &KEY).unwrap();
+        migrieren(&mut conn).unwrap();
+        let s = sichern(&conn, dir.path(), &Ort::Automatisch.ordner(dir.path())).unwrap();
+        assert!(sicherung_finden(dir.path(), Ort::Automatisch, &s.datei).is_ok());
+        assert!(sicherung_finden(dir.path(), Ort::VorUpdate, &s.datei).is_err());
+        assert!(sicherung_finden(dir.path(), Ort::Automatisch, "..\\vermoegensblick.db").is_err());
+        assert!(sicherung_finden(dir.path(), Ort::Automatisch, SCHLUESSEL_DATEI).is_err());
     }
 
     #[test]

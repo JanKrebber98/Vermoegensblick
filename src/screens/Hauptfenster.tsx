@@ -6,7 +6,7 @@ import { Uebersicht } from "./Uebersicht";
 import { Verlauf } from "./Verlauf";
 import { Rebalancing } from "./Rebalancing";
 import { WerteAktualisieren } from "./WerteAktualisieren";
-import { EINSTELLUNGS_SEITEN, Einstellungen, type EinstellungsSeite } from "./Einstellungen";
+import { EINSTELLUNGS_SEITEN, Einstellungen, type EinstellungsSeite, WIEDERHERGESTELLT } from "./Einstellungen";
 import { CODE_BESTAETIGT, einstellungLesen } from "../lib/einstellungen";
 import { NichtZuruecknehmbar, rueckgaengig, useVerlauf, verlaufLeeren } from "../lib/daten/aenderungen";
 import { gedaechtnisLeeren } from "../lib/daten/aktualisieren";
@@ -48,7 +48,17 @@ const AUTO_SPERRE_MINUTEN = 15;
 export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warnung: string | null }) {
   const [ansicht, setAnsicht] = useState<Ansicht>({ reiter: "uebersicht" });
   const [codeFehlt, setCodeFehlt] = useState(false);
-  const [meldung, setMeldung] = useState<{ farbe: string; text: string } | null>(null);
+  const [meldung, setMeldung] = useState<{ farbe: string; text: string } | null>(() => {
+    // Nach dem Wiederherstellen lädt die Oberfläche neu (KAN-69): hier die Bestätigung mit dem Datum
+    const zeitpunkt = sessionStorage.getItem(WIEDERHERGESTELLT);
+    if (!zeitpunkt) return null;
+    sessionStorage.removeItem(WIEDERHERGESTELLT);
+    const wann = new Date(zeitpunkt).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+    return {
+      farbe: "green",
+      text: `Der Stand vom ${wann} Uhr ist wiederhergestellt. Dein Stand von vorher liegt unter Einstellungen › Sicherung als „Stand vor dem Wiederherstellen“.`,
+    };
+  });
   const { letzte, stand, ereignis } = useVerlauf();
   const kopf = useElementSize();
   // Kurze Bestätigung ohne Dialog (KAN-49): nach jedem Speichern 2,5 s „✓ Gespeichert“.

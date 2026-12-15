@@ -22,6 +22,7 @@ Jira-Board.
   + 12 Monate, eigene Sicherung vor jeder Datenbank-Migration. Knopf „Auf USB-Stick sichern“
   (verschlüsselte Kopie mit `schluessel.json` im Ordner `Vermoegensblick-Sicherung` auf dem Stick),
   Hinweis auf der Übersicht, wenn die letzte USB-Sicherung mehr als 30 Tage her ist.
+  Wiederherstellen aus einer Liste mit Datum und Gesamtvermögen; der jetzige Stand wird vorher gesichert.
 - **Anlagen erfassen:** Konten, Klassen, Typen und eigene Felder frei anlegbar. Startvorschläge sind nur
   Vorschläge. Käufe und Verkäufe je Anlage entweder einfach (Stückzahl + Kaufwert) oder genau
   (einzelne Buchungen). Rückgängig und Papierkorb für jede Änderung.
@@ -42,7 +43,7 @@ Jira-Board.
 | 1 | Grundgerüst, verschlüsselte Datenbank, Passwort, Migrationen | fertig |
 | 2 | Anlagearten, Konten, Anlegen, Werte-Assistent, Buchungen, Rechenregeln | fertig, Test mit dem Nutzer offen |
 | 3 | Übersicht, Meine Anlagen, Verlauf, Zeitraum, Vergleich, Zinsen | fertig |
-| 4 | Rebalancing, USB-Sicherung, Wiederherstellen, Export, PDF-Bericht | Rebalancing und USB-Sicherung fertig, Rest offen |
+| 4 | Rebalancing, USB-Sicherung, Wiederherstellen, Export, PDF-Bericht | Rebalancing, USB-Sicherung und Wiederherstellen fertig, Rest offen |
 | 5 | Feinschliff mit dem Nutzer, Hilfe in der App | offen |
 | 6 | Zusatzfunktionen | offen |
 
@@ -132,6 +133,7 @@ Die Daten liegen in `Dokumente\Vermögensblick\Daten`:
 | `schluessel.json` | Datenbankschlüssel, verschlüsselt mit Passwort und mit Wiederherstellungscode |
 | `Sicherungen\` | automatische Sicherungen, jeweils mit Kopie von `schluessel.json` |
 | `Sicherungen\Vor Updates\` | Sicherungen vor jeder Datenbank-Migration, die letzten fünf |
+| `Sicherungen\Vor Wiederherstellen\` | Stand vor jeder Wiederherstellung, die letzten fünf |
 
 Auf dem USB-Stick liegt `Vermoegensblick-Sicherung\vermoegensblick_JJJJ-MM-TT.db` (eine je Tag,
 am selben Tag ersetzt) mit `schluessel.json` daneben.

@@ -3,7 +3,7 @@
 // Lesen führt sofort eine Abfrage aus. Schreiben liefert nur einen `Befehl`: was zusammengehört
 // (z. B. Wertstand + Buchung), geht gemeinsam an `speichern` und läuft dort als eine Transaktion.
 // Einträge im Papierkorb werden beim Lesen ausgefiltert, außer bei `mitPapierkorb: true`.
-import { type Befehl, db, type Ergebnis, type Param, type Zeile } from "../db";
+import { type Befehl, db, type Ergebnis, type Param, type Quelle, type Zeile } from "../db";
 import { type Buchung, BUCHUNGSARTEN } from "../rechnen/einstand";
 import { type Eingabeart, EINGABEARTEN, type Wertstand } from "../rechnen/wert";
 import { lies, schreib, type Spalte, spalte } from "./spalten";
@@ -300,9 +300,10 @@ function tabelle<T extends { id: number }>(name: string, schema: Schema<T>, ordn
     /** Tabellenname, z. B. für Rückgängig einer Neuanlage */
     tabelle: name,
     abfrageBefehl,
-    async alle(lesen: Lesen<T> = {}): Promise<T[]> {
+    /** `quelle`: woanders lesen, z. B. aus einer Sicherung (KAN-69) */
+    async alle(lesen: Lesen<T> = {}, quelle: Quelle = db.abfrage): Promise<T[]> {
       const b = abfrageBefehl(lesen);
-      const zeilen = await db.abfrage(b.sql, b.params);
+      const zeilen = await quelle(b.sql, b.params);
       return zeilen.map((z) => ausZeile(name, schema, z));
     },
     /** Liest auch Einträge im Papierkorb (z. B. zum Zurückholen). */

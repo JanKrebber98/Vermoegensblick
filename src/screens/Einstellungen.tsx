@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { Alert, Button, Group, Paper, PasswordInput, Stack, Table, Text, Title } from "@mantine/core";
-import { db, fehlertext, type Laufwerk, type Sicherung } from "../lib/db";
+import { Alert, Button, Group, Modal, Paper, PasswordInput, Stack, Text, Title } from "@mantine/core";
+import { db, fehlertext, type Laufwerk, sicherungLesen, type SicherungsEintrag, type SicherungsOrt } from "../lib/db";
+import { gesamtvermoegenIn } from "../lib/daten/uebersicht";
 import { CODE_BESTAETIGT, einstellungLesen, einstellungSchreiben, USB_SICHERUNG_AM } from "../lib/einstellungen";
-import { zeigeDatum } from "../lib/rechnen/anzeige";
+import { zeigeBetrag, zeigeDatum } from "../lib/rechnen/anzeige";
 import { CodeAnzeige } from "./CodeAnzeige";
 import { Papierkorb } from "./Papierkorb";
 import { Anlagearten } from "./Anlagearten";
@@ -92,24 +93,83 @@ function UsbSicherung() {
   );
 }
 
+const ORT_TEXT: Record<SicherungsOrt, string> = {
+  automatisch: "automatisch",
+  vor_update: "vor einem Programm-Update",
+  vor_wiederherstellen: "Stand vor dem Wiederherstellen",
+};
+
+/** Merkt sich über das Neuladen hinweg, was wiederhergestellt wurde (Bestätigung im Hauptfenster). */
+export const WIEDERHERGESTELLT = "vermoegensblick_wiederhergestellt";
+
+const zeitText = (zeitpunkt: string) =>
+  new Date(zeitpunkt).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+
+const schluessel = (e: SicherungsEintrag) => `${e.ort}/${e.datei}`;
+
+/**
+ * Sicherungen mit Datum und Gesamtvermögen zu dem Zeitpunkt; jede lässt sich wiederherstellen (KAN-69).
+ * Als Liste statt Tabelle, damit sie auch bei großer Schrift passt.
+ */
 function Sicherungen() {
-  const [liste, setListe] = useState<Sicherung[]>([]);
+  const [liste, setListe] = useState<SicherungsEintrag[]>([]);
+  // Gesamtvermögen je Sicherung: Cent, oder `null` = ließ sich nicht lesen
+  const [vermoegen, setVermoegen] = useState<Map<string, number | null>>(new Map());
   const [meldung, setMeldung] = useState<{ farbe: string; text: string } | null>(null);
   const [laeuft, setLaeuft] = useState(false);
+  const [frage, setFrage] = useState<SicherungsEintrag | null>(null);
+  const [stelltHer, setStelltHer] = useState(false);
 
-  const laden = () => db.sicherungen().then(setListe).catch((e) => setMeldung({ farbe: "red", text: fehlertext(e) }));
+  const laden = () => db.sicherungenAlle().then(setListe).catch((e) => setMeldung({ farbe: "red", text: fehlertext(e) }));
   useEffect(() => { laden(); }, []);
+
+  // Eine Sicherung nach der anderen öffnen und rechnen; bekannte Werte bleiben
+  useEffect(() => {
+    let abgebrochen = false;
+    (async () => {
+      for (const e of liste) {
+        if (abgebrochen) return;
+        if (vermoegen.has(schluessel(e))) continue;
+        let wert: number | null;
+        try {
+          wert = await gesamtvermoegenIn(sicherungLesen(e), e.zeitpunkt.slice(0, 10));
+        } catch {
+          wert = null;
+        }
+        if (abgebrochen) return;
+        setVermoegen((m) => new Map(m).set(schluessel(e), wert));
+      }
+    })();
+    return () => { abgebrochen = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liste]);
 
   async function jetzt() {
     setLaeuft(true);
     try {
-      const s = await db.sichern();
-      setMeldung({ farbe: "green", text: `Gesichert: ${s.datei}` });
+      await db.sichern();
+      setMeldung({ farbe: "green", text: "Gesichert." });
       await laden();
     } catch (e) {
       setMeldung({ farbe: "red", text: fehlertext(e) });
     } finally {
       setLaeuft(false);
+    }
+  }
+
+  async function herstellen(e: SicherungsEintrag) {
+    if (stelltHer) return;
+    setStelltHer(true);
+    try {
+      const w = await db.wiederherstellen(e.ort, e.datei);
+      // Es ist jetzt eine andere Datenbank: alles neu laden, auch „Rückgängig“ beginnt von vorn
+      sessionStorage.setItem(WIEDERHERGESTELLT, w.zeitpunkt);
+      window.location.reload();
+    } catch (x) {
+      setFrage(null);
+      setStelltHer(false);
+      setMeldung({ farbe: "red", text: fehlertext(x) });
+      await laden();
     }
   }
 
@@ -120,20 +180,50 @@ function Sicherungen() {
         <Button loading={laeuft} onClick={jetzt}>Jetzt sichern</Button>
       </Group>
       {meldung && <Alert color={meldung.farbe} mb="md">{meldung.text}</Alert>}
-      <Text c="dimmed" mb="sm">
-        Das Programm sichert sich beim Start selbst, wenn die letzte Sicherung älter als 20 Stunden ist.
-        Wiederherstellen kommt mit einer der nächsten Versionen.
+      <Text c="dimmed" mb="md">
+        Das Programm sichert sich beim Start selbst, wenn die letzte Sicherung älter als 20 Stunden ist, und nach jedem
+        „Werte aktualisieren“. Mit „Wiederherstellen“ holst du einen früheren Stand zurück. Dein jetziger Stand wird
+        vorher gesichert, du kannst also jederzeit zurück.
       </Text>
-      <Table fz="md">
-        <Table.Tbody>
-          {liste.map((s) => (
-            <Table.Tr key={s.datei}>
-              <Table.Td>{new Date(s.zeitpunkt).toLocaleString("de-DE")}</Table.Td>
-              <Table.Td>{(s.groesse / 1024).toLocaleString("de-DE", { maximumFractionDigits: 0 })} KB</Table.Td>
-            </Table.Tr>
-          ))}
-        </Table.Tbody>
-      </Table>
+      {liste.length === 0 && <Text>Noch keine Sicherung vorhanden.</Text>}
+      <Stack gap="xs">
+        {liste.map((e) => {
+          const cent = vermoegen.get(schluessel(e));
+          return (
+            <Paper key={schluessel(e)} withBorder p="sm">
+              <Group justify="space-between" wrap="wrap">
+                <Stack gap={0}>
+                  <Text fw={700}>{zeitText(e.zeitpunkt)}</Text>
+                  <Text c="dimmed">{ORT_TEXT[e.ort]}</Text>
+                </Stack>
+                <Text>
+                  {cent === undefined ? "Vermögen wird berechnet …" : cent === null ? "Vermögen nicht lesbar" : `Vermögen: ${zeigeBetrag(cent)}`}
+                </Text>
+                <Button variant="default" onClick={() => setFrage(e)}>Wiederherstellen</Button>
+              </Group>
+            </Paper>
+          );
+        })}
+      </Stack>
+
+      <Modal opened={frage !== null} onClose={() => !stelltHer && setFrage(null)} title="Früheren Stand wiederherstellen?" size="lg">
+        {frage && (
+          <Stack>
+            <Text>
+              Deine Daten werden auf den Stand vom {zeitText(frage.zeitpunkt)} Uhr zurückgesetzt. Was du danach eingegeben
+              hast, ist dann nicht mehr zu sehen.
+            </Text>
+            <Text>
+              Dein jetziger Stand wird vorher gesichert. Er steht danach in dieser Liste als „{ORT_TEXT.vor_wiederherstellen}“,
+              und du kannst ihn genauso zurückholen.
+            </Text>
+            <Group justify="flex-end">
+              <Button variant="default" disabled={stelltHer} onClick={() => setFrage(null)}>Abbrechen</Button>
+              <Button color="orange" loading={stelltHer} onClick={() => herstellen(frage)}>Ja, wiederherstellen</Button>
+            </Group>
+          </Stack>
+        )}
+      </Modal>
     </Paper>
   );
 }

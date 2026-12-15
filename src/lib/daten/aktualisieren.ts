@@ -10,7 +10,7 @@
 // erledigte Karten deshalb nur noch zu sehen, nicht mehr zu ändern. Nimmt „Rückgängig“ oben ein
 // Speichern zurück, gleicht `gedaechtnisAbgleichen` das Gedächtnis mit der Datenbank ab (KAN-297):
 // jede Fassung kennt die, die sie ersetzt hat, und es gilt die neueste, deren Zeilen noch da sind.
-import { type Befehl, db } from "../db";
+import { type Befehl, db, type Quelle } from "../db";
 import type { AnlageDaten, KartenArt, KartenEingabe, KartenErgebnis, Lauf } from "../aktualisieren";
 import { einstellungLesen, einstellungSchreiben } from "../einstellungen";
 import { aendern } from "./aenderungen";
@@ -75,16 +75,17 @@ export const letzteAktualisierung = () => einstellungLesen(LETZTE_AKTUALISIERUNG
 /**
  * Alle Anlagen außerhalb des Papierkorbs, auch beendete, in der Reihenfolge der Auszüge: Konto für
  * Konto (Konto-Reihenfolge), darin nach der Reihenfolge je Konto. Anlagen in Konten im Papierkorb fehlen.
+ * `quelle`: aus einer Sicherung lesen (KAN-69).
  */
-export async function anlagenLaden(): Promise<AnlageDaten[]> {
+export async function anlagenLaden(quelle: Quelle = db.abfrage): Promise<AnlageDaten[]> {
   const [konten, positionen, typen, klassen, staende, buchungen] = await Promise.all([
-    kontenTabelle.alle(),
-    positionenTabelle.alle(),
+    kontenTabelle.alle({}, quelle),
+    positionenTabelle.alle({}, quelle),
     // Typ oder Klasse im Papierkorb: die Anlage selbst gibt es noch
-    typenTabelle.alle({ mitPapierkorb: true }),
-    klassenTabelle.alle({ mitPapierkorb: true }),
-    wertstaendeTabelle.alle(),
-    buchungenTabelle.alle(),
+    typenTabelle.alle({ mitPapierkorb: true }, quelle),
+    klassenTabelle.alle({ mitPapierkorb: true }, quelle),
+    wertstaendeTabelle.alle({}, quelle),
+    buchungenTabelle.alle({}, quelle),
   ]);
   const kontoNach = new Map(konten.map((k) => [k.id, k]));
   const typNach = new Map(typen.map((t) => [t.id, t]));

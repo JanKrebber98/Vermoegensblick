@@ -16,11 +16,58 @@ use crate::protokoll;
 
 pub struct Sitzung {
     pub conn: Connection,
+    /// Schlüssel der offenen Datenbank: öffnet auch alle Sicherungen (KAN-69)
+    key: DbKey,
+}
+
+/// Zuletzt gelesene Sicherung (KAN-69). Eine Sicherung mit älterem Schema wird dafür als
+/// verschlüsselte Kopie im Temp-Ordner auf den aktuellen Stand gebracht; die Kopie verschwindet
+/// mit diesem Wert.
+struct Lesend {
+    ort: db::Ort,
+    datei: String,
+    conn: Connection,
+    _kopie: Option<tempfile_ordner::Ordner>,
+}
+
+/// Temporärer Ordner, der beim Verwerfen gelöscht wird.
+mod tempfile_ordner {
+    const PRAEFIX: &str = "vermoegensblick-lesen-";
+
+    pub struct Ordner(pub std::path::PathBuf);
+
+    /// Reste eines früheren Programmlaufs (beim Beenden laufen keine Aufräumarbeiten).
+    pub fn alte_entfernen() {
+        if let Ok(eintraege) = std::fs::read_dir(std::env::temp_dir()) {
+            for e in eintraege.flatten() {
+                if e.file_name().to_string_lossy().starts_with(PRAEFIX) {
+                    let _ = std::fs::remove_dir_all(e.path());
+                }
+            }
+        }
+    }
+    impl Ordner {
+        pub fn neu() -> std::io::Result<Self> {
+            let mut zufall = [0u8; 8];
+            getrandom::fill(&mut zufall).map_err(|e| std::io::Error::other(e.to_string()))?;
+            let pfad = std::env::temp_dir().join(format!("{PRAEFIX}{}", hex::encode(zufall)));
+            std::fs::create_dir_all(&pfad)?;
+            Ok(Self(pfad))
+        }
+    }
+    impl Drop for Ordner {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
 }
 
 pub struct AppZustand {
     pub daten_ordner: PathBuf,
     pub sitzung: Mutex<Option<Sitzung>>,
+    lesend: Mutex<Option<Lesend>>,
+    #[cfg(test)]
+    test_scheitern: Mutex<Option<String>>,
     /// Hält Einrichten, Anmelden und Schlüsseländerungen gegenseitig aus. Ohne diese Sperre
     /// könnten zwei gleichzeitige `einrichten`-Aufrufe (doppeltes Enter) die Schlüsseldatei
     /// mit einem Schlüssel überschreiben, der nicht zur Datenbank passt.
@@ -54,11 +101,15 @@ fn sperre<T>(m: &Mutex<T>) -> Result<std::sync::MutexGuard<'_, T>, String> {
 
 impl AppZustand {
     pub fn neu() -> Result<Self, String> {
+        tempfile_ordner::alte_entfernen();
         Ok(Self {
             daten_ordner: db::daten_ordner().map_err(|e| e.to_string())?,
             sitzung: Mutex::new(None),
             vorgang: Mutex::new(()),
             warnung: Mutex::new(None),
+            lesend: Mutex::new(None),
+            #[cfg(test)]
+            test_scheitern: Mutex::new(None),
         })
     }
 
@@ -177,7 +228,7 @@ impl AppZustand {
     }
 
     /// Migriert und sichert eine geöffnete Datenbank und macht sie zur aktiven Sitzung.
-    fn sitzung_starten(&self, mut conn: Connection) -> Result<(), String> {
+    fn sitzung_starten(&self, mut conn: Connection, key: DbKey) -> Result<(), String> {
         let version = db::schemaversion(&conn).map_err(|e| e.to_string())?;
         if version > 0 && version < db::ziel_schemaversion() {
             // Diese Sicherung ist Pflicht: ohne sie keine Migration.
@@ -189,14 +240,14 @@ impl AppZustand {
         if let Err(e) = db::sichern_falls_faellig(&conn, &self.daten_ordner) {
             self.warnen(format!("Die automatische Sicherung ist fehlgeschlagen: {e}"));
         }
-        *sperre(&self.sitzung)? = Some(Sitzung { conn });
+        *sperre(&self.sitzung)? = Some(Sitzung { conn, key });
         Ok(())
     }
 
     fn anmelden(&self, key: DbKey) -> Result<(), String> {
         let r = db::oeffnen(&self.db_pfad(), &key)
             .map_err(|e| e.to_string())
-            .and_then(|conn| self.sitzung_starten(conn));
+            .and_then(|conn| self.sitzung_starten(conn, key));
         self.mitschreiben("anmelden", r)
     }
 
@@ -272,7 +323,7 @@ pub async fn einrichten(zustand: State<'_, AppZustand>, passwort: String) -> Res
     zustand.mitschreiben("einrichten", zustand.schluessel_neu_schreiben(&e.datei))?;
     let ergebnis = db::anlegen(&zustand.db_pfad(), &e.db_key)
         .map_err(|e| e.to_string())
-        .and_then(|conn| zustand.sitzung_starten(conn));
+        .and_then(|conn| zustand.sitzung_starten(conn, e.db_key));
     if let Err(fehler) = ergebnis {
         // Halb eingerichtet ist schlimmer als gar nicht: alles zurück auf Anfang.
         *sperre(&zustand.sitzung)? = None;
@@ -318,7 +369,7 @@ pub async fn mit_code_entsperren(
         if zustand.ist_entsperrt()? {
             return Ok(());
         }
-        zustand.sitzung_starten(conn)
+        zustand.sitzung_starten(conn, key)
     })();
     zustand.mitschreiben("anmelden mit code", r)
 }
@@ -380,10 +431,40 @@ pub fn sichern(zustand: State<'_, AppZustand>) -> Result<Sicherung, String> {
     zustand.mitschreiben("sicherung", r)
 }
 
+/// Alle Sicherungen: automatisch, vor Updates, vor einer Wiederherstellung (KAN-69).
 #[tauri::command(async)]
-pub fn sicherungen(zustand: State<'_, AppZustand>) -> Result<Vec<Sicherung>, String> {
-    let r = db::sicherungen_auflisten(&zustand.daten_ordner.join(SICHERUNGS_ORDNER)).map_err(|e| e.to_string());
+pub fn sicherungen_alle(zustand: State<'_, AppZustand>) -> Result<Vec<db::Eintrag>, String> {
+    let r = db::alle_sicherungen(&zustand.daten_ordner).map_err(|e| e.to_string());
     zustand.mitschreiben("sicherungen", r)
+}
+
+/// Liest aus einer Sicherung (nur lesende Befehle), z. B. um das Gesamtvermögen zu dem Zeitpunkt zu
+/// berechnen. Die Oberfläche rechnet mit denselben Regeln wie für die offenen Daten.
+#[tauri::command(async)]
+pub fn sicherung_abfrage(
+    zustand: State<'_, AppZustand>,
+    ort: db::Ort,
+    datei: String,
+    befehl: Befehl,
+) -> Result<Vec<Map<String, JsonValue>>, String> {
+    let r = zustand.aus_sicherung_lesen(ort, &datei, &befehl);
+    zustand.melden("sicherung lesen", r)
+}
+
+#[derive(Serialize, Debug)]
+pub struct Wiederhergestellt {
+    /// Zeitpunkt des wiederhergestellten Stands
+    pub zeitpunkt: String,
+    /// Wo der Stand davor liegt (Ordner „Vor Wiederherstellen“)
+    pub vorher: Sicherung,
+}
+
+/// Stellt eine Sicherung wieder her (KAN-69). Vorher wird der aktuelle Stand gesichert; ohne diese
+/// Sicherung passiert nichts.
+#[tauri::command(async)]
+pub fn wiederherstellen(zustand: State<'_, AppZustand>, ort: db::Ort, datei: String) -> Result<Wiederhergestellt, String> {
+    let r = zustand.wiederherstellen(ort, &datei);
+    zustand.melden("wiederherstellen", r)
 }
 
 /// Schlüssel in `einstellung`: Tag der letzten USB-Sicherung (`JJJJ-MM-TT`), für den Hinweis auf der Übersicht.
@@ -406,19 +487,14 @@ pub fn usb_sichern(zustand: State<'_, AppZustand>, laufwerk: String) -> Result<S
     let r = zustand.mit_sitzung(|s| {
         Ok(usb_sichern_in(&s.conn, &zustand.daten_ordner, &lw.wurzel(), chrono::Local::now().date_naive()).map_err(|f| match f {
             UsbFehler::Sicherung(e) => match erwarteter_usb_fehler(&e) {
-                Some(text) => UsbMeldung::Erwartet(text.into()),
-                None if laufwerke::finden(&lw.buchstabe).is_none() => UsbMeldung::Erwartet(STICK_WEG.into()),
-                None => UsbMeldung::Unerwartet(e.to_string()),
+                Some(text) => Meldung::Erwartet(text.into()),
+                None if laufwerke::finden(&lw.buchstabe).is_none() => Meldung::Erwartet(STICK_WEG.into()),
+                None => Meldung::Unerwartet(e.to_string()),
             },
-            UsbFehler::Datum(text) => UsbMeldung::Unerwartet(text),
+            UsbFehler::Datum(text) => Meldung::Unerwartet(text),
         }))
     });
-    match r {
-        Ok(Ok(s)) => Ok(s),
-        Ok(Err(UsbMeldung::Erwartet(text))) => Err(text),
-        Ok(Err(UsbMeldung::Unerwartet(text))) => zustand.mitschreiben("usb sicherung", Err(text)),
-        Err(e) => zustand.mitschreiben("usb sicherung", Err(e)),
-    }
+    zustand.melden("usb sicherung", r.map_err(Meldung::from).and_then(|x| x))
 }
 
 const STICK_WEG: &str = "Der USB-Stick ist nicht mehr da. Bitte steck ihn wieder ein und versuch es noch einmal.";
@@ -427,12 +503,6 @@ const STICK_WEG: &str = "Der USB-Stick ist nicht mehr da. Bitte steck ihn wieder
 enum UsbFehler {
     Sicherung(db::DbFehler),
     Datum(String),
-}
-
-/// Erwartet (voll, schreibgeschützt, abgezogen): verständliche Meldung, nicht ins Protokoll.
-enum UsbMeldung {
-    Erwartet(String),
-    Unerwartet(String),
 }
 
 /// Meldung für Fehler, die am Stick liegen und nicht am Programm; `None` für alles andere.
@@ -476,7 +546,201 @@ pub fn fehler_melden(zustand: State<'_, AppZustand>, quelle: String, meldung: St
 #[tauri::command]
 pub fn sperren(zustand: State<'_, AppZustand>) -> Result<(), String> {
     *sperre(&zustand.sitzung)? = None;
+    *sperre(&zustand.lesend)? = None;
     Ok(())
+}
+
+/// Fehler eines Befehls: erwartet (verständliche Meldung, nicht ins Protokoll) oder unerwartet.
+#[derive(Debug)]
+enum Meldung {
+    Erwartet(String),
+    Unerwartet(String),
+}
+
+impl From<String> for Meldung {
+    fn from(text: String) -> Self {
+        Meldung::Unerwartet(text)
+    }
+}
+
+impl From<&str> for Meldung {
+    fn from(text: &str) -> Self {
+        Meldung::Unerwartet(text.into())
+    }
+}
+
+const NICHT_DEINE: &str = "Diese Sicherung gehört nicht zu deinen Daten und lässt sich nicht öffnen. Es wurde nichts geändert.";
+const NEUERE_VERSION: &str =
+    "Diese Sicherung stammt aus einer neueren Programmversion. Bitte die neueste Version von Vermögensblick.exe verwenden. Es wurde nichts geändert.";
+
+/// Fehler beim Öffnen einer Sicherung: falscher Schlüssel, verschwunden, nicht in der Liste sind erwartet.
+fn oeffnen_fehler(e: db::DbFehler) -> Meldung {
+    match e {
+        db::DbFehler::FalscherSchluessel => Meldung::Erwartet(NICHT_DEINE.into()),
+        db::DbFehler::DateiFehlt(_) => Meldung::Erwartet("Diese Sicherung gibt es nicht mehr. Bitte die Liste neu öffnen.".into()),
+        db::DbFehler::Sonstiges(t) => Meldung::Erwartet(t),
+        andere => Meldung::Unerwartet(andere.to_string()),
+    }
+}
+
+impl AppZustand {
+    /// Erwartete Fehler gehen unverändert an die Oberfläche, unerwartete zusätzlich ins Protokoll.
+    fn melden<T>(&self, quelle: &str, r: Result<T, Meldung>) -> Result<T, String> {
+        match r {
+            Ok(x) => Ok(x),
+            Err(Meldung::Erwartet(t)) => Err(t),
+            Err(Meldung::Unerwartet(t)) => self.mitschreiben(quelle, Err(t)),
+        }
+    }
+
+    /// Für Tests: lässt einen Schritt des Wiederherstellens scheitern.
+    #[cfg(test)]
+    fn testfehler(&self, schritt: &str) -> Result<(), String> {
+        if self.test_scheitern.lock().unwrap().as_deref() == Some(schritt) {
+            return Err(format!("Testfehler bei {schritt}"));
+        }
+        Ok(())
+    }
+
+    #[cfg(not(test))]
+    fn testfehler(&self, _schritt: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn schluessel_der_sitzung(&self) -> Result<DbKey, String> {
+        Ok(sperre(&self.sitzung)?.as_ref().ok_or(GESPERRT)?.key)
+    }
+
+    fn aus_sicherung_lesen(&self, ort: db::Ort, datei: &str, befehl: &Befehl) -> Result<Vec<Map<String, JsonValue>>, Meldung> {
+        let key = self.schluessel_der_sitzung()?;
+        let mut lesend = sperre(&self.lesend)?;
+        let passt = lesend.as_ref().is_some_and(|l| l.ort == ort && l.datei == datei);
+        if !passt {
+            *lesend = None;
+            *lesend = Some(self.sicherung_zum_lesen(ort, datei, &key)?);
+        }
+        let l = lesend.as_ref().expect("eben gesetzt");
+        Ok(db::nur_lesen(&l.conn, befehl).map_err(|e| e.to_string())?)
+    }
+
+    fn sicherung_zum_lesen(&self, ort: db::Ort, datei: &str, key: &DbKey) -> Result<Lesend, Meldung> {
+        let (pfad, _) = db::sicherung_finden(&self.daten_ordner, ort, datei).map_err(oeffnen_fehler)?;
+        let conn = db::oeffnen_lesend(&pfad, key).map_err(oeffnen_fehler)?;
+        let version = db::schemaversion(&conn).map_err(|e| e.to_string())?;
+        if version > db::ziel_schemaversion() {
+            return Err(Meldung::Erwartet(NEUERE_VERSION.into()));
+        }
+        if version == db::ziel_schemaversion() {
+            return Ok(Lesend { ort, datei: datei.into(), conn, _kopie: None });
+        }
+        // Älterer Stand: verschlüsselte Kopie auf das aktuelle Schema bringen, die Sicherung bleibt unberührt
+        let ordner = tempfile_ordner::Ordner::neu().map_err(|e| e.to_string())?;
+        let kopie = ordner.0.join(DB_DATEI);
+        let kopie_str = kopie.to_str().ok_or("Pfad im Temp-Ordner ist ungültig")?;
+        conn.execute("VACUUM INTO ?1", [kopie_str]).map_err(|e| e.to_string())?;
+        drop(conn);
+        {
+            let mut c = db::oeffnen(&kopie, key).map_err(|e| e.to_string())?;
+            db::migrieren(&mut c).map_err(|e| e.to_string())?;
+        }
+        // Danach nur noch lesend: auch über die Kopie lässt sich nichts schreiben oder anhängen
+        let conn = db::oeffnen_lesend(&kopie, key).map_err(|e| e.to_string())?;
+        Ok(Lesend { ort, datei: datei.into(), conn, _kopie: Some(ordner) })
+    }
+
+    fn wiederherstellen(&self, ort: db::Ort, datei: &str) -> Result<Wiederhergestellt, Meldung> {
+        let _v = sperre(&self.vorgang)?;
+        let key = self.schluessel_der_sitzung()?;
+        *sperre(&self.lesend)? = None;
+        let (quelle, eintrag) = db::sicherung_finden(&self.daten_ordner, ort, datei).map_err(oeffnen_fehler)?;
+
+        // 1. Prüfen, bevor irgendetwas angefasst wird: passt zum Schlüssel, nicht neuer als das Programm, heil
+        {
+            let probe = db::oeffnen_lesend(&quelle, &key).map_err(oeffnen_fehler)?;
+            let version = db::schemaversion(&probe).map_err(|e| e.to_string())?;
+            if version > db::ziel_schemaversion() {
+                return Err(Meldung::Erwartet(NEUERE_VERSION.into()));
+            }
+            let pruefung: String = probe.query_row("PRAGMA quick_check", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+            if pruefung != "ok" {
+                // Unerwartet: kommt ins Protokoll
+                return Err("Diese Sicherung ist beschädigt. Bitte eine andere wählen. Es wurde nichts geändert.".into());
+            }
+        }
+
+        // 2. Vollständige Kopie neben die Datenbank legen
+        let neu = self.daten_ordner.join(format!("{DB_DATEI}.neu"));
+        let _ = std::fs::remove_file(&neu);
+        let kopieren = || -> std::io::Result<()> {
+            std::fs::copy(&quelle, &neu)?;
+            std::fs::OpenOptions::new().write(true).open(&neu)?.sync_all()
+        };
+        if let Err(e) = kopieren() {
+            let _ = std::fs::remove_file(&neu);
+            return Err(format!("Die Sicherung ließ sich nicht kopieren, es wurde nichts geändert: {e}").into());
+        }
+
+        // 3. Sitzung schließen und den jetzigen Stand sichern. Ab hier ändert niemand mehr etwas.
+        let Some(alt) = sperre(&self.sitzung)?.take() else {
+            let _ = std::fs::remove_file(&neu);
+            return Err(GESPERRT.into());
+        };
+        let vorher = match self.testfehler("sichern").map_err(db::DbFehler::Sonstiges).and_then(|_| db::sichern_vor_wiederherstellen(&alt.conn, &self.daten_ordner)) {
+            Ok(s) => s,
+            Err(e) => {
+                *sperre(&self.sitzung)? = Some(alt);
+                let _ = std::fs::remove_file(&neu);
+                return Err(format!("Der jetzige Stand ließ sich nicht sichern, darum wurde nichts geändert: {e}").into());
+            }
+        };
+        drop(alt);
+
+        // 4a. Ersetzen. Scheitert schon das, ist die Datenbank unberührt: einfach wieder öffnen.
+        if let Err(e) = self.testfehler("umbenennen").and_then(|_| std::fs::rename(&neu, self.db_pfad()).map_err(|e| e.to_string())) {
+            let _ = std::fs::remove_file(&neu);
+            let r = db::oeffnen(&self.db_pfad(), &key).map_err(|e| e.to_string()).and_then(|conn| self.sitzung_starten(conn, key));
+            return Err(match r {
+                Ok(()) => format!("Das Wiederherstellen hat nicht geklappt ({e}). Es wurde nichts geändert."),
+                Err(e2) => format!("Das Wiederherstellen hat nicht geklappt ({e}), und deine Daten ließen sich danach nicht öffnen ({e2}). Bitte das Programm neu starten."),
+            }
+            .into());
+        }
+
+        // 4b. Öffnen und ggf. migrieren; scheitert das, kommt der Stand von eben zurück
+        let ergebnis = self
+            .testfehler("oeffnen")
+            .and_then(|_| db::oeffnen(&self.db_pfad(), &key).map_err(|e| e.to_string()))
+            .and_then(|conn| self.sitzung_starten(conn, key));
+        if let Err(fehler) = ergebnis {
+            let r = self.zuruecklegen(&vorher, &key);
+            return Err(match r {
+                Ok(()) => format!("Das Wiederherstellen hat nicht geklappt ({fehler}). Deine Daten sind wieder wie vorher."),
+                Err(e2) => format!(
+                    "Das Wiederherstellen hat nicht geklappt ({fehler}), und der vorige Stand ließ sich nicht öffnen ({e2}). Bitte Jan Bescheid geben: Der vorige Stand liegt im Ordner „Sicherungen\\{}“.",
+                    db::VOR_WIEDERHERSTELLEN_ORDNER
+                ),
+            }
+            .into());
+        }
+        Ok(Wiederhergestellt { zeitpunkt: eintrag.zeitpunkt, vorher })
+    }
+
+    /// Legt den Stand von vor dem Wiederherstellen zurück: erst vollständig als `.neu`, dann umbenennen,
+    /// damit nie eine halb kopierte Datei an der Stelle der Datenbank steht.
+    fn zuruecklegen(&self, vorher: &Sicherung, key: &DbKey) -> Result<(), String> {
+        let quelle = db::Ort::VorWiederherstellen.ordner(&self.daten_ordner).join(&vorher.datei);
+        let neu = self.daten_ordner.join(format!("{DB_DATEI}.neu"));
+        let r = std::fs::copy(&quelle, &neu)
+            .and_then(|_| std::fs::OpenOptions::new().write(true).open(&neu)?.sync_all())
+            .and_then(|_| std::fs::rename(&neu, self.db_pfad()))
+            .map_err(|e| e.to_string());
+        if r.is_err() {
+            let _ = std::fs::remove_file(&neu);
+        }
+        r?;
+        let conn = db::oeffnen(&self.db_pfad(), key).map_err(|e| e.to_string())?;
+        self.sitzung_starten(conn, *key)
+    }
 }
 
 #[cfg(test)]
@@ -489,6 +753,9 @@ mod tests {
             sitzung: Mutex::new(None),
             vorgang: Mutex::new(()),
             warnung: Mutex::new(None),
+            lesend: Mutex::new(None),
+            #[cfg(test)]
+            test_scheitern: Mutex::new(None),
         }
     }
 
@@ -532,6 +799,227 @@ mod tests {
         neu_anlegen(&pfad, |f| f.write_all(b"ganz")).unwrap();
         assert!(neu_anlegen(&pfad, |_| Err(std::io::Error::other("x"))).is_err());
         assert_eq!(std::fs::read(&pfad).unwrap(), b"ganz");
+    }
+
+    /// Eingerichteter, angemeldeter Zustand mit einer Datenbank auf aktuellem Schema.
+    fn angemeldet(ordner: &std::path::Path) -> (AppZustand, DbKey) {
+        let key: DbKey = [5u8; 32];
+        let z = zustand(ordner);
+        let mut conn = db::anlegen(&z.db_pfad(), &key).unwrap();
+        db::migrieren(&mut conn).unwrap();
+        std::fs::write(z.schluessel_pfad(), "{}").unwrap();
+        *z.sitzung.lock().unwrap() = Some(Sitzung { conn, key });
+        (z, key)
+    }
+
+    fn konto(z: &AppZustand, bank: &str) {
+        z.mit_sitzung(|s| {
+            s.conn.execute("INSERT INTO konto (profil_id, bank, name) VALUES (1, ?1, 'Konto')", [bank]).map_err(|e| e.to_string())
+        })
+        .unwrap();
+    }
+
+    fn banken(conn: &Connection) -> Vec<String> {
+        let mut st = conn.prepare("SELECT bank FROM konto WHERE bank LIKE 'Test %' ORDER BY id").unwrap();
+        st.query_map([], |r| r.get(0)).unwrap().map(|x| x.unwrap()).collect()
+    }
+
+    fn erwartet<T: std::fmt::Debug>(r: Result<T, Meldung>) -> String {
+        match r {
+            Err(Meldung::Erwartet(t)) => t,
+            anders => panic!("erwarteter Fehler gesucht, bekommen: {anders:?}"),
+        }
+    }
+
+    fn unerwartet<T: std::fmt::Debug>(r: Result<T, Meldung>) -> String {
+        match r {
+            Err(Meldung::Unerwartet(t)) => t,
+            anders => panic!("unerwarteter Fehler gesucht, bekommen: {anders:?}"),
+        }
+    }
+
+    fn automatische(z: &AppZustand) -> Vec<db::Eintrag> {
+        db::alle_sicherungen(&z.daten_ordner).unwrap().into_iter().filter(|e| e.ort == db::Ort::Automatisch).collect()
+    }
+
+    #[test]
+    fn wiederherstellen_bringt_den_alten_stand_und_sichert_vorher() {
+        let ordner = tempfile::tempdir().unwrap();
+        let (z, key) = angemeldet(ordner.path());
+        konto(&z, "Test A");
+        z.mit_sitzung(|s| db::sichern(&s.conn, &z.daten_ordner, &db::Ort::Automatisch.ordner(&z.daten_ordner)).map_err(|e| e.to_string()))
+            .unwrap();
+        konto(&z, "Test B");
+        let eintrag = automatische(&z).remove(0);
+
+        let w = z.wiederherstellen(db::Ort::Automatisch, &eintrag.datei).unwrap();
+        assert_eq!(w.zeitpunkt, eintrag.zeitpunkt);
+        assert_eq!(z.mit_sitzung(|s| Ok(banken(&s.conn))).unwrap(), ["Test A"]);
+        // Der Stand davor liegt in „Vor Wiederherstellen“ und enthält Konto B
+        let vorher = db::Ort::VorWiederherstellen.ordner(ordner.path()).join(&w.vorher.datei);
+        assert_eq!(banken(&db::oeffnen(&vorher, &key).unwrap()), ["Test A", "Test B"]);
+        assert!(!ordner.path().join(format!("{DB_DATEI}.neu")).exists());
+        // Und lässt sich genauso zurückholen
+        let liste = db::alle_sicherungen(ordner.path()).unwrap();
+        let zurueck = liste.iter().find(|e| e.ort == db::Ort::VorWiederherstellen).unwrap();
+        z.wiederherstellen(zurueck.ort, &zurueck.datei).unwrap();
+        assert_eq!(z.mit_sitzung(|s| Ok(banken(&s.conn))).unwrap(), ["Test A", "Test B"]);
+    }
+
+    #[test]
+    fn fremde_unbekannte_oder_neuere_sicherung_aendert_nichts() {
+        let ordner = tempfile::tempdir().unwrap();
+        let (z, _) = angemeldet(ordner.path());
+        konto(&z, "Test A");
+        let automatisch = db::Ort::Automatisch.ordner(ordner.path());
+        std::fs::create_dir_all(&automatisch).unwrap();
+
+        // Mit anderem Schlüssel verschlüsselt
+        let mut fremd = db::anlegen(&automatisch.join("vermoegensblick_2026-01-01_080000.db"), &[9u8; 32]).unwrap();
+        db::migrieren(&mut fremd).unwrap();
+        drop(fremd);
+        let e = erwartet(z.wiederherstellen(db::Ort::Automatisch, "vermoegensblick_2026-01-01_080000.db"));
+        assert!(e.contains("gehört nicht zu deinen Daten"), "{e}");
+        // Auch beim Lesen für die Liste: erwartet, nicht ins Protokoll
+        let b = Befehl { sql: "SELECT 1".into(), params: vec![] };
+        erwartet(z.aus_sicherung_lesen(db::Ort::Automatisch, "vermoegensblick_2026-01-01_080000.db", &b));
+
+        // Aus einer neueren Programmversion
+        let neuer = z.mit_sitzung(|s| db::sichern(&s.conn, &z.daten_ordner, &automatisch).map_err(|e| e.to_string())).unwrap();
+        {
+            let c = db::oeffnen(&automatisch.join(&neuer.datei), &[5u8; 32]).unwrap();
+            c.pragma_update(None, "user_version", (db::ziel_schemaversion() + 1) as i64).unwrap();
+        }
+        let e = erwartet(z.wiederherstellen(db::Ort::Automatisch, &neuer.datei));
+        assert!(e.contains("neueren Programmversion"), "{e}");
+
+        // Nicht in der Liste, auch nicht über einen Umweg
+        erwartet(z.wiederherstellen(db::Ort::Automatisch, "..\\vermoegensblick.db"));
+        erwartet(z.wiederherstellen(db::Ort::VorUpdate, &neuer.datei));
+        // Nichts davon steht im Fehlerprotokoll
+        assert_eq!(protokoll::lesen(ordner.path()), "");
+
+        // Daten unverändert, nichts vorher gesichert
+        assert_eq!(z.mit_sitzung(|s| Ok(banken(&s.conn))).unwrap(), ["Test A"]);
+        assert!(!db::Ort::VorWiederherstellen.ordner(ordner.path()).exists());
+    }
+
+    /// Sicherung mit Konto A, danach Konto B in den offenen Daten.
+    fn mit_sicherung_und_neuerem_stand(z: &AppZustand) -> db::Eintrag {
+        konto(z, "Test A");
+        z.mit_sitzung(|s| db::sichern(&s.conn, &z.daten_ordner, &db::Ort::Automatisch.ordner(&z.daten_ordner)).map_err(|e| e.to_string()))
+            .unwrap();
+        konto(z, "Test B");
+        automatische(z).remove(0)
+    }
+
+    #[test]
+    fn scheitert_das_oeffnen_nach_dem_ersetzen_kommt_der_stand_von_vorher_zurueck() {
+        let ordner = tempfile::tempdir().unwrap();
+        let (z, _) = angemeldet(ordner.path());
+        let e = mit_sicherung_und_neuerem_stand(&z);
+        *z.test_scheitern.lock().unwrap() = Some("oeffnen".into());
+        let fehler = unerwartet(z.wiederherstellen(e.ort, &e.datei));
+        assert!(fehler.contains("wieder wie vorher"), "{fehler}");
+        // Angemeldet, mit dem Stand von vorher
+        assert_eq!(z.mit_sitzung(|s| Ok(banken(&s.conn))).unwrap(), ["Test A", "Test B"]);
+        assert!(!ordner.path().join(format!("{DB_DATEI}.neu")).exists());
+    }
+
+    #[test]
+    fn scheitert_das_umbenennen_bleibt_alles_wie_es_war() {
+        let ordner = tempfile::tempdir().unwrap();
+        let (z, _) = angemeldet(ordner.path());
+        let e = mit_sicherung_und_neuerem_stand(&z);
+        *z.test_scheitern.lock().unwrap() = Some("umbenennen".into());
+        let fehler = unerwartet(z.wiederherstellen(e.ort, &e.datei));
+        assert!(fehler.contains("nichts geändert"), "{fehler}");
+        assert_eq!(z.mit_sitzung(|s| Ok(banken(&s.conn))).unwrap(), ["Test A", "Test B"]);
+        assert!(!ordner.path().join(format!("{DB_DATEI}.neu")).exists());
+    }
+
+    #[test]
+    fn ohne_sicherung_vorher_wird_nichts_wiederhergestellt() {
+        let ordner = tempfile::tempdir().unwrap();
+        let (z, _) = angemeldet(ordner.path());
+        let e = mit_sicherung_und_neuerem_stand(&z);
+        *z.test_scheitern.lock().unwrap() = Some("sichern".into());
+        let fehler = unerwartet(z.wiederherstellen(e.ort, &e.datei));
+        assert!(fehler.contains("nicht sichern, darum wurde nichts geändert"), "{fehler}");
+        assert_eq!(z.mit_sitzung(|s| Ok(banken(&s.conn))).unwrap(), ["Test A", "Test B"]);
+        assert!(!ordner.path().join(format!("{DB_DATEI}.neu")).exists());
+    }
+
+    #[test]
+    fn nach_passwortwechsel_oeffnet_eine_alte_sicherung_mit_dem_neuen_passwort() {
+        let ordner = tempfile::tempdir().unwrap();
+        let z = zustand(ordner.path());
+        let e = crypto::einrichten("altes123").unwrap();
+        z.schluessel_neu_schreiben(&e.datei).unwrap();
+        let mut conn = db::anlegen(&z.db_pfad(), &e.db_key).unwrap();
+        db::migrieren(&mut conn).unwrap();
+        *z.sitzung.lock().unwrap() = Some(Sitzung { conn, key: e.db_key });
+        let sicherung = mit_sicherung_und_neuerem_stand(&z);
+
+        // Passwort ändern: nur die Schlüsseldatei wird neu verpackt
+        let mut datei = z.schluessel_lesen().unwrap();
+        crypto::passwort_setzen(&mut datei, &e.db_key, "neues456").unwrap();
+        z.schluessel_ersetzen(&datei).unwrap();
+        let schluessel_vorher = std::fs::read(z.schluessel_pfad()).unwrap();
+
+        z.wiederherstellen(sicherung.ort, &sicherung.datei).unwrap();
+        // Die Schlüsseldatei bleibt, und das neue Passwort öffnet den wiederhergestellten Stand
+        assert_eq!(std::fs::read(z.schluessel_pfad()).unwrap(), schluessel_vorher);
+        let key = crypto::mit_passwort(&z.schluessel_lesen().unwrap(), "neues456").unwrap();
+        assert_eq!(banken(&db::oeffnen(&z.db_pfad(), &key).unwrap()), ["Test A"]);
+        assert!(crypto::mit_passwort(&z.schluessel_lesen().unwrap(), "altes123").is_err());
+    }
+
+    #[test]
+    fn gesperrt_wird_nichts_wiederhergestellt_oder_gelesen() {
+        let ordner = tempfile::tempdir().unwrap();
+        let (z, _) = angemeldet(ordner.path());
+        let s = z.mit_sitzung(|s| db::sichern(&s.conn, &z.daten_ordner, &db::Ort::Automatisch.ordner(&z.daten_ordner)).map_err(|e| e.to_string()))
+            .unwrap();
+        *z.sitzung.lock().unwrap() = None;
+        assert_eq!(z.melden("wiederherstellen", z.wiederherstellen(db::Ort::Automatisch, &s.datei)).unwrap_err(), GESPERRT);
+        let b = Befehl { sql: "SELECT 1".into(), params: vec![] };
+        assert_eq!(z.melden("lesen", z.aus_sicherung_lesen(db::Ort::Automatisch, &s.datei, &b)).unwrap_err(), GESPERRT);
+        assert_eq!(protokoll::lesen(ordner.path()), "");
+    }
+
+    #[test]
+    fn sicherung_mit_altem_schema_wird_gelesen_und_wiederhergestellt() {
+        let ordner = tempfile::tempdir().unwrap();
+        let (z, key) = angemeldet(ordner.path());
+        let automatisch = db::Ort::Automatisch.ordner(ordner.path());
+        std::fs::create_dir_all(&automatisch).unwrap();
+        let name = "vermoegensblick_2026-01-01_080000.db";
+        let alt_version = db::ziel_schemaversion() - 1;
+        {
+            let mut alt = db::anlegen(&automatisch.join(name), &key).unwrap();
+            db::migrieren_bis(&mut alt, alt_version).unwrap();
+        }
+        let vorher = std::fs::read(automatisch.join(name)).unwrap();
+
+        // Lesen mit dem aktuellen Schema (Spalte aus der letzten Migration), die Sicherung bleibt unberührt
+        let b = Befehl { sql: "SELECT count(*) AS n FROM buchung WHERE im_papierkorb = 0".into(), params: vec![] };
+        let zeilen = z.aus_sicherung_lesen(db::Ort::Automatisch, name, &b).unwrap();
+        assert_eq!(zeilen[0]["n"], 0);
+        // Ändern geht nicht
+        let aendern = Befehl { sql: "DELETE FROM konto".into(), params: vec![] };
+        assert!(unerwartet(z.aus_sicherung_lesen(db::Ort::Automatisch, name, &aendern)).contains("nur gelesen"));
+        // Auch über die aktualisierte Kopie lässt sich keine Datei anhängen
+        let anhaengen = Befehl { sql: "ATTACH ?1 AS x".into(), params: vec![ordner.path().join("x.db").to_string_lossy().to_string().into()] };
+        assert!(z.aus_sicherung_lesen(db::Ort::Automatisch, name, &anhaengen).is_err());
+        assert!(!ordner.path().join("x.db").exists());
+        *z.lesend.lock().unwrap() = None;
+        assert_eq!(std::fs::read(automatisch.join(name)).unwrap(), vorher);
+
+        // Wiederherstellen bringt sie auf das aktuelle Schema, mit Sicherung vor dem Update
+        z.wiederherstellen(db::Ort::Automatisch, name).unwrap();
+        assert_eq!(z.mit_sitzung(|s| db::schemaversion(&s.conn).map_err(|e| e.to_string())).unwrap(), db::ziel_schemaversion());
+        assert!(db::alle_sicherungen(ordner.path()).unwrap().iter().any(|e| e.ort == db::Ort::VorUpdate));
     }
 
     #[test]
