@@ -4,6 +4,8 @@ import { invoke } from "@tauri-apps/api/core";
 /** SQL-Parameter: Beträge als Cent (Ganzzahl), Kurse und Stückzahlen als Text. */
 export type Param = string | number | boolean | null;
 export type Zeile = Record<string, string | number | null>;
+/** Woher gelesen wird: die offenen Daten (`db.abfrage`) oder eine Sicherung (`sicherungLesen`, KAN-69). */
+export type Quelle = (sql: string, params?: Param[]) => Promise<Zeile[]>;
 /** Ein SQL-Befehl mit Parametern; mehrere zusammen laufen in `db.ausfuehren` als Transaktion. */
 export interface Befehl {
   sql: string;
@@ -29,6 +31,22 @@ export interface Laufwerk {
   buchstabe: string;
   /** Name des Datenträgers; leer, wenn keiner vergeben ist */
   name: string;
+}
+
+/** Ordner einer Sicherung (KAN-69) */
+export type SicherungsOrt = "automatisch" | "vor_update" | "vor_wiederherstellen";
+
+export interface SicherungsEintrag {
+  ort: SicherungsOrt;
+  datei: string;
+  /** JJJJ-MM-TTTHH:MM:SS, Ortszeit */
+  zeitpunkt: string;
+  groesse: number;
+}
+
+export interface Wiederhergestellt {
+  zeitpunkt: string;
+  vorher: Sicherung;
 }
 
 export interface Ergebnis {
@@ -68,11 +86,21 @@ export const db = {
   },
 
   sichern: () => invoke<Sicherung>("sichern"),
-  sicherungen: () => invoke<Sicherung[]>("sicherungen"),
+  sicherungenAlle: () => invoke<SicherungsEintrag[]>("sicherungen_alle"),
+  /** Vorher wird der jetzige Stand gesichert; danach ist es eine andere Datenbank (Oberfläche neu laden). */
+  wiederherstellen: (ort: SicherungsOrt, datei: string) => invoke<Wiederhergestellt>("wiederherstellen", { ort, datei }),
   usbLaufwerke: () => invoke<Laufwerk[]>("usb_laufwerke"),
   /** Sichert auf den Stick und merkt sich den Tag (Einstellung `usb_sicherung_am`). */
   usbSichern: (laufwerk: string) => invoke<Sicherung>("usb_sichern", { laufwerk }),
 };
+
+/** Liest nur aus einer Sicherung, mit denselben Abfragen wie für die offenen Daten (KAN-69). */
+export function sicherungLesen(s: Pick<SicherungsEintrag, "ort" | "datei">): Quelle {
+  return (sql, params = []) => {
+    pruefeParams(params);
+    return invoke<Zeile[]>("sicherung_abfrage", { ort: s.ort, datei: s.datei, befehl: { sql, params } });
+  };
+}
 
 /** Fehlertext aus einem abgelehnten Tauri-Aufruf. */
 export function fehlertext(e: unknown): string {
