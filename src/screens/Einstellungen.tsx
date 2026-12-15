@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
-import { Button, Group, Modal, Paper, PasswordInput, Stack, Text, Title } from "@mantine/core";
-import { db, fehlertext, type Laufwerk, sicherungLesen, type SicherungsEintrag, type SicherungsOrt } from "../lib/db";
+import { Alert, Button, Code, Group, Modal, Paper, PasswordInput, Stack, Text, Title } from "@mantine/core";
+import { db, type ExportGespeichert, fehlertext, type Laufwerk, sicherungLesen, type SicherungsEintrag, type SicherungsOrt } from "../lib/db";
 import { gesamtvermoegenIn } from "../lib/daten/uebersicht";
 import { CODE_BESTAETIGT, einstellungLesen, einstellungSchreiben, USB_SICHERUNG_AM } from "../lib/einstellungen";
 import { zeigeBetrag, zeigeDatum } from "../lib/rechnen/anzeige";
+import { heuteIso } from "../lib/rechnen/eingabe";
+import { exportCsv } from "../lib/export";
+import { exportDatenLaden } from "../lib/daten/export";
 import { CodeAnzeige } from "./CodeAnzeige";
 import { Papierkorb } from "./Papierkorb";
 import { Anlagearten } from "./Anlagearten";
@@ -315,6 +318,69 @@ function CodeErneuern({ fertig }: { fertig: () => void }) {
   );
 }
 
+/** Export für Excel (KAN-70): fester Ordner, Pfad sichtbar, „Ordner öffnen“; die Datei ist nicht verschlüsselt. */
+function ExportSeite() {
+  const [ordner, setOrdner] = useState<string | null>(null);
+  const [gespeichert, setGespeichert] = useState<ExportGespeichert | null>(null);
+  const [fehler, setFehler] = useState<string | null>(null);
+  const [laeuft, setLaeuft] = useState(false);
+
+  useEffect(() => {
+    db.exportOrdner().then(setOrdner).catch((e) => setFehler(fehlertext(e)));
+  }, []);
+
+  async function speichern() {
+    if (laeuft) return;
+    setFehler(null);
+    setLaeuft(true);
+    try {
+      setGespeichert(await db.exportSpeichern(exportCsv(await exportDatenLaden(), heuteIso())));
+    } catch (e) {
+      setFehler(fehlertext(e));
+    } finally {
+      setLaeuft(false);
+    }
+  }
+
+  const zeigen = () => db.exportZeigen(gespeichert?.datei ?? null).catch((e) => setFehler(fehlertext(e)));
+
+  return (
+    <Paper withBorder p="lg">
+      <Stack align="flex-start">
+        <Text>
+          Speichert alle Anlagen als Tabelle, die du mit Excel öffnen kannst: eine Zeile je Anlage mit Bank, Konto, Werten wie in „Meine
+          Anlagen“ und deinen eigenen Feldern. Schulden stehen dort als positiver Betrag; die Spalte „Zählt als“ sagt, dass es
+          Schulden sind.
+        </Text>
+        <Alert color="orange" c="dark" title="Die Datei ist nicht verschlüsselt">
+          Jeder, der an deinen Computer kommt, kann sie ohne Passwort lesen. Lösch sie, wenn du sie nicht mehr brauchst, und gib sie nur
+          weiter, wem du deine Vermögenszahlen zeigen möchtest.
+        </Alert>
+        {ordner && (
+          <Text>
+            Die Datei kommt in den Ordner <Code>{ordner}</Code>
+          </Text>
+        )}
+        <Group>
+          <Button size="md" loading={laeuft} onClick={speichern}>
+            Export speichern
+          </Button>
+          <Button size="md" variant="default" onClick={zeigen}>
+            Ordner öffnen
+          </Button>
+        </Group>
+        {gespeichert && (
+          <Alert color="green" c="dark">
+            Gespeichert als „{gespeichert.datei}“ im Ordner {gespeichert.ordner}. Mit „Ordner öffnen“ siehst du die Datei; ein Doppelklick
+            öffnet sie in Excel.
+          </Alert>
+        )}
+        {fehler && <Fehlermeldung>Der Export hat nicht geklappt: {fehler}</Fehlermeldung>}
+      </Stack>
+    </Paper>
+  );
+}
+
 /** Fehler melden (KAN-277): Bericht als Datei für Jan. */
 function FehlerMeldenSeite() {
   return (
@@ -336,6 +402,7 @@ export const EINSTELLUNGS_SEITEN = [
   { id: "zielquoten", name: "Zielquoten und Töpfe" },
   { id: "sicherung", name: "Sicherung" },
   { id: "passwort", name: "Passwort und Code" },
+  { id: "export", name: "Export für Excel" },
   { id: "papierkorb", name: "Papierkorb" },
   { id: "fehler", name: "Fehler melden" },
 ] as const;
@@ -355,6 +422,7 @@ export function Einstellungen({ seite, codeGeaendert }: { seite: EinstellungsSei
           <Sicherungen />
         </>
       )}
+      {seite === "export" && <ExportSeite />}
       {seite === "papierkorb" && <Papierkorb />}
       {seite === "fehler" && <FehlerMeldenSeite />}
       {seite === "passwort" && (

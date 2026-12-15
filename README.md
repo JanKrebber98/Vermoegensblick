@@ -32,7 +32,7 @@ Jira-Board.
   Einlagensicherung je Bank). „Meine Anlagen“ als Blatt nach Art oder Bank, wählbarer Zeitraum,
   Jahresvergleich, Verlauf als Diagramm, Zinsrechner für Festgeld. Vermögensbericht für einen Monat
   oder ein Jahr zum Ausdrucken (Übersicht › „Bericht drucken“), als PDF über den Windows-Drucker
-  „Microsoft Print to PDF“.
+  „Microsoft Print to PDF“. Export aller Anlagen als CSV für Excel (Einstellungen › „Export für Excel“).
 - **Rebalancing:** Töpfe aus Klassen mit Zielquote (Start 60 % Wertpapiere / 40 % Fest- und
   Tagesgeld, Toleranz ±3 Prozentpunkte), Umschichtbeträge und Rechner „Ich lege Geld an – wohin?“.
 - **Bedienung:** einstellbare Schriftgröße, Fragezeichen mit Erklärungen, Fehlerprotokoll ohne
@@ -46,7 +46,7 @@ Jira-Board.
 | 1 | Grundgerüst, verschlüsselte Datenbank, Passwort, Migrationen | fertig |
 | 2 | Anlagearten, Konten, Anlegen, Werte-Assistent, Buchungen, Rechenregeln | fertig, Test mit dem Nutzer offen |
 | 3 | Übersicht, Meine Anlagen, Verlauf, Zeitraum, Vergleich, Zinsen | fertig |
-| 4 | Rebalancing, USB-Sicherung, Wiederherstellen, Fehler melden, Export, PDF-Bericht | Rebalancing, USB-Sicherung, Wiederherstellen, Fehler melden und PDF-Bericht fertig, Export offen |
+| 4 | Rebalancing, USB-Sicherung, Wiederherstellen, Fehler melden, Export, PDF-Bericht | fertig, Tests von Hand offen |
 | 5 | Feinschliff mit dem Nutzer, Hilfe in der App | offen |
 | 6 | Zusatzfunktionen | offen |
 
@@ -138,6 +138,9 @@ Die Daten liegen in `Dokumente\Vermögensblick\Daten`:
 | `Sicherungen\Vor Updates\` | Sicherungen vor jeder Datenbank-Migration, die letzten fünf |
 | `Sicherungen\Vor Wiederherstellen\` | Stand vor jeder Wiederherstellung, die letzten fünf |
 
+Exporte für Excel liegen in `Dokumente\Vermögensblick\Export\Vermoegen_JJJJ-MM-TT.csv`
+(Semikolon, deutsche Zahlen ohne Tausenderpunkte, UTF-8 mit BOM). Sie sind **nicht** verschlüsselt.
+
 Auf dem USB-Stick liegt `Vermoegensblick-Sicherung\vermoegensblick_JJJJ-MM-TT.db` (eine je Tag,
 am selben Tag ersetzt) mit `schluessel.json` daneben.
 
@@ -180,6 +183,7 @@ Tauri 2 (Rust) hinten, React/TypeScript mit Mantine und Mantine Charts vorn.
 | `src-tauri/src/befehle.rs` | Tauri-Befehle, die die Oberfläche aufrufen kann |
 | `src-tauri/src/laufwerke.rs` | USB-Sticks finden (Windows-Schnittstelle direkt, ohne Plugin) |
 | `src-tauri/src/protokoll.rs` | Fehlerprotokoll, entfernt Zahlen, Namen und Pfade |
+| `src-tauri/src/ablage.rs` | Textdateien mit Datum anlegen, ohne zu überschreiben (Fehlerbericht, Export) |
 | `src-tauri/src/fehlerbericht.rs` | Fehlerbericht für „Fehler melden“: Inhalt, Windows-Version, Desktop, Datei anlegen |
 | `src-tauri/migrations/` | SQL-Migrationen; nur hinten anhängen, nie ändern |
 | `src-tauri/examples/beispiel.rs` | erzeugt die Beispiel-Datenbank |
