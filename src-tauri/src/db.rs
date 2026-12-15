@@ -273,6 +273,48 @@ fn ist_faellig(letzte: Option<NaiveDateTime>, jetzt: NaiveDateTime) -> bool {
     }
 }
 
+/// Ordner auf dem USB-Stick, in dem die Sicherungen liegen (KAN-68).
+pub const USB_ORDNER: &str = "Vermoegensblick-Sicherung";
+
+/// Sicherung auf ein Laufwerk (USB-Stick): `<wurzel>\Vermoegensblick-Sicherung\vermoegensblick_JJJJ-MM-TT.db`
+/// und `schluessel.json` daneben. Die Kopie bleibt verschlüsselt. Am selben Tag ersetzt eine neue Sicherung
+/// die vorige. Beide Dateien entstehen erst unter `.neu` und werden nach dem Schreiben umbenannt: Wird der
+/// Stick mittendrin abgezogen, bleibt die vorige Sicherung heil.
+pub fn auf_laufwerk_sichern(
+    conn: &Connection,
+    daten_ordner: &Path,
+    wurzel: &Path,
+    tag: chrono::NaiveDate,
+) -> Result<Sicherung, DbFehler> {
+    let ordner = wurzel.join(USB_ORDNER);
+    std::fs::create_dir_all(&ordner)?;
+    let name = format!("{SICHERUNGS_PRAEFIX}{}.db", tag.format("%Y-%m-%d"));
+    let ziel = ordner.join(&name);
+    let neu = ordner.join(format!("{name}.neu"));
+    // Rest eines abgebrochenen Versuchs: VACUUM INTO schreibt nie in eine vorhandene Datei.
+    if neu.exists() {
+        std::fs::remove_file(&neu)?;
+    }
+    let neu_str = neu
+        .to_str()
+        .ok_or_else(|| DbFehler::Sonstiges("Pfad der Sicherung ist ungültig".into()))?;
+    conn.execute("VACUUM INTO ?1", [neu_str])?;
+    std::fs::OpenOptions::new().write(true).open(&neu)?.sync_all()?;
+
+    let schluessel = daten_ordner.join(SCHLUESSEL_DATEI);
+    let schluessel_neu = ordner.join(format!("{SCHLUESSEL_DATEI}.neu"));
+    std::fs::copy(&schluessel, &schluessel_neu)?;
+    std::fs::OpenOptions::new().write(true).open(&schluessel_neu)?.sync_all()?;
+
+    std::fs::rename(&neu, &ziel)?;
+    std::fs::rename(&schluessel_neu, ordner.join(SCHLUESSEL_DATEI))?;
+    Ok(Sicherung {
+        datei: name,
+        zeitpunkt: Local::now().naive_local().format("%Y-%m-%dT%H:%M:%S").to_string(),
+        groesse: std::fs::metadata(&ziel)?.len(),
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Allgemeine Abfragen für die Oberfläche
 // ---------------------------------------------------------------------------
@@ -459,6 +501,72 @@ mod tests {
         let s2 = sichern(&conn, dir.path(), &ordner).unwrap();
         assert_ne!(s.datei, s2.datei);
         assert_eq!(sicherungen_auflisten(&ordner).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn usb_sicherung_ist_verschluesselt_und_ersetzt_die_vom_selben_tag() {
+        let dir = tempfile::tempdir().unwrap();
+        let stick = tempfile::tempdir().unwrap();
+        let mut conn = anlegen(&dir.path().join(DB_DATEI), &KEY).unwrap();
+        migrieren(&mut conn).unwrap();
+        std::fs::write(dir.path().join(SCHLUESSEL_DATEI), "{\"v\":1}").unwrap();
+        let tag = chrono::NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+
+        let s = auf_laufwerk_sichern(&conn, dir.path(), stick.path(), tag).unwrap();
+        assert_eq!(s.datei, "vermoegensblick_2026-12-15.db");
+        let ordner = stick.path().join(USB_ORDNER);
+        let bytes = std::fs::read(ordner.join(&s.datei)).unwrap();
+        assert!(!bytes.starts_with(b"SQLite format 3"), "die Kopie muss verschlüsselt sein");
+        assert_eq!(std::fs::read_to_string(ordner.join(SCHLUESSEL_DATEI)).unwrap(), "{\"v\":1}");
+        let kopie = oeffnen(&ordner.join(&s.datei), &KEY).unwrap();
+        assert_eq!(schemaversion(&kopie).unwrap(), MIGRATIONEN.len());
+        drop(kopie);
+
+        // Am selben Tag noch einmal: ersetzt die Datei, mit dem neuen Stand und der neuen Schlüsseldatei
+        conn.execute("INSERT INTO konto (profil_id, bank, name) VALUES (1, 'Sparkasse', 'Tagesgeld')", []).unwrap();
+        std::fs::write(dir.path().join(SCHLUESSEL_DATEI), "{\"v\":2}").unwrap();
+        auf_laufwerk_sichern(&conn, dir.path(), stick.path(), tag).unwrap();
+        let namen: Vec<String> = std::fs::read_dir(&ordner).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect();
+        assert_eq!(namen.len(), 2, "nur Sicherung und Schlüsseldatei, keine .neu-Reste: {namen:?}");
+        let kopie = oeffnen(&ordner.join(&s.datei), &KEY).unwrap();
+        let n: i64 = kopie.query_row("SELECT count(*) FROM konto", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(std::fs::read_to_string(ordner.join(SCHLUESSEL_DATEI)).unwrap(), "{\"v\":2}");
+
+        // Ein anderer Tag kommt dazu, die vorige bleibt
+        auf_laufwerk_sichern(&conn, dir.path(), stick.path(), tag.succ_opt().unwrap()).unwrap();
+        assert!(ordner.join("vermoegensblick_2026-12-16.db").exists());
+        assert!(ordner.join("vermoegensblick_2026-12-15.db").exists());
+    }
+
+    #[test]
+    fn usb_sicherung_raeumt_abgebrochenen_versuch_weg() {
+        let dir = tempfile::tempdir().unwrap();
+        let stick = tempfile::tempdir().unwrap();
+        let mut conn = anlegen(&dir.path().join(DB_DATEI), &KEY).unwrap();
+        migrieren(&mut conn).unwrap();
+        std::fs::write(dir.path().join(SCHLUESSEL_DATEI), "{}").unwrap();
+        let ordner = stick.path().join(USB_ORDNER);
+        std::fs::create_dir_all(&ordner).unwrap();
+        // Stick wurde beim letzten Mal mitten im Schreiben abgezogen
+        std::fs::write(ordner.join("vermoegensblick_2026-12-15.db.neu"), b"halb").unwrap();
+        let tag = chrono::NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+        let s = auf_laufwerk_sichern(&conn, dir.path(), stick.path(), tag).unwrap();
+        assert!(oeffnen(&ordner.join(&s.datei), &KEY).is_ok());
+        assert!(!ordner.join("vermoegensblick_2026-12-15.db.neu").exists());
+    }
+
+    #[test]
+    fn usb_sicherung_ohne_laufwerk_scheitert() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = anlegen(&dir.path().join(DB_DATEI), &KEY).unwrap();
+        migrieren(&mut conn).unwrap();
+        std::fs::write(dir.path().join(SCHLUESSEL_DATEI), "{}").unwrap();
+        // Eine Datei statt eines Laufwerks: der Ordner lässt sich nicht anlegen
+        let kein_laufwerk = dir.path().join("abgezogen");
+        std::fs::write(&kein_laufwerk, b"").unwrap();
+        let tag = chrono::NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+        assert!(auf_laufwerk_sichern(&conn, dir.path(), &kein_laufwerk, tag).is_err());
     }
 
     #[test]

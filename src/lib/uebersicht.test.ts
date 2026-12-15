@@ -265,6 +265,27 @@ describe("Übersicht: Hinweise (KAN-172, KAN-185, KAN-187)", () => {
     expect(uebersichtBerechnen([alt], HEUTE, null).hinweise).toMatchObject([{ art: "aktualisierung", seit: "2026-09-01" }]);
   });
 
+  it("USB-Sicherung (KAN-68): nach mehr als 30 Tagen oder noch nie, sonst nicht", () => {
+    const tg = betrag(TAGESGELD, 100_000);
+    const usb = (am: string | null | undefined) => uebersichtBerechnen([tg], HEUTE, "2026-12-01", undefined, am).hinweise;
+    expect(usb("2026-11-13")).toEqual([{ art: "usb_sicherung", seit: "2026-11-13", tage: 31 }]);
+    expect(usb("2026-11-14")).toEqual([]);
+    expect(usb(null)).toEqual([{ art: "usb_sicherung", seit: null, tage: null }]);
+    // Nicht geprüft (z. B. in anderen Tests): kein Hinweis
+    expect(usb(undefined)).toEqual([]);
+  });
+
+  it("USB-Sicherung: ohne laufende Anlage kein Hinweis", () => {
+    expect(uebersichtBerechnen([], HEUTE, null, undefined, null).hinweise).toEqual([]);
+    const beendet = betrag(TAGESGELD, 100_000, { beendet_am: "2026-12-01" });
+    expect(uebersichtBerechnen([beendet], HEUTE, "2026-12-01", undefined, null).hinweise).toEqual([]);
+  });
+
+  it("USB-Sicherung steht hinter „Zeit für neue Werte“ und vor der Einlagensicherung", () => {
+    const u = uebersichtBerechnen([betrag(TAGESGELD, 10_000_001, { bank: "Sparkasse" })], HEUTE, "2026-10-01", undefined, null);
+    expect(u.hinweise.map((h) => h.art)).toEqual(["aktualisierung", "usb_sicherung", "einlagensicherung"]);
+  });
+
   it("Einlagensicherung: Fest- und Tagesgeld je Bank über alle Konten, mehr als 100.000 €", () => {
     const u = uebersichtBerechnen(
       [
