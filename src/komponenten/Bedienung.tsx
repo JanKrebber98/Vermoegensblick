@@ -1,8 +1,9 @@
 // Gemeinsame Bedienbausteine der Verwaltungsseiten (Anlagearten, Konten).
 import { useState } from "react";
-import { ActionIcon, Alert, Button, Group } from "@mantine/core";
+import { ActionIcon, Button, Group } from "@mantine/core";
 import { fehlertext } from "../lib/db";
 import { type Aenderung, aendern } from "../lib/daten/aenderungen";
+import { Fehlermeldung } from "./FehlerMelden";
 
 export type Erzeugen = () => Aenderung | (() => Promise<Aenderung>) | null;
 
@@ -48,7 +49,7 @@ export function Pfeile({ oben, unten, name }: { oben: (() => void) | null; unten
 export function Fuss({ fehler, laeuft, ok, okText, schliessen }: { fehler: string | null; laeuft: boolean; ok: () => void; okText: string; schliessen: () => void }) {
   return (
     <>
-      {fehler && <Alert color="red">{fehler}</Alert>}
+      {fehler && <Fehlermeldung>{fehler}</Fehlermeldung>}
       <Group justify="flex-end">
         <Button variant="default" onClick={schliessen}>Abbrechen</Button>
         <Button loading={laeuft} onClick={ok}>{okText}</Button>

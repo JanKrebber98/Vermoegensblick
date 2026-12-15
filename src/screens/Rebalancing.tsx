@@ -12,6 +12,7 @@ import { Big } from "../lib/rechnen/dezimal";
 import { heuteIso, leseBetragCent } from "../lib/rechnen/eingabe";
 import { zeigeQuote } from "../lib/zielquoten";
 import { Erklaerung } from "../komponenten/Erklaerung";
+import { Fehlermeldung } from "../komponenten/FehlerMelden";
 
 export function Rebalancing({ einstellen }: { einstellen: () => void }) {
   const { stand } = useVerlauf();
@@ -35,7 +36,7 @@ export function Rebalancing({ einstellen }: { einstellen: () => void }) {
       Rebalancing <Erklaerung wort="rebalancing" />
     </Title>
   );
-  if (fehler) return <Alert color="red">Das Rebalancing ließ sich nicht laden: {fehler}</Alert>;
+  if (fehler) return <Fehlermeldung>Das Rebalancing ließ sich nicht laden: {fehler}</Fehlermeldung>;
   if (!r) return null;
 
   if (r.zeilen.length === 0) {

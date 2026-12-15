@@ -6,6 +6,7 @@ import { Uebersicht } from "./Uebersicht";
 import { Verlauf } from "./Verlauf";
 import { Rebalancing } from "./Rebalancing";
 import { WerteAktualisieren } from "./WerteAktualisieren";
+import { Rueckmeldung } from "../komponenten/FehlerMelden";
 import { EINSTELLUNGS_SEITEN, Einstellungen, type EinstellungsSeite, WIEDERHERGESTELLT } from "./Einstellungen";
 import { CODE_BESTAETIGT, einstellungLesen } from "../lib/einstellungen";
 import { NichtZuruecknehmbar, rueckgaengig, useVerlauf, verlaufLeeren } from "../lib/daten/aenderungen";
@@ -203,9 +204,9 @@ export function Hauptfenster({ abmelden, warnung }: { abmelden: () => void; warn
         <Stack>
           {warnung && <Alert color="orange" title="Hinweis">{warnung}</Alert>}
           {meldung && (
-            <Alert color={meldung.farbe} withCloseButton onClose={() => setMeldung(null)}>
+            <Rueckmeldung farbe={meldung.farbe} withCloseButton onClose={() => setMeldung(null)}>
               {meldung.text}
-            </Alert>
+            </Rueckmeldung>
           )}
           {codeFehlt && (
             <Alert color="yellow" title="Wiederherstellungscode nicht ausgedruckt">

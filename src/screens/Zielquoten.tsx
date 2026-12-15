@@ -11,6 +11,7 @@ import { topfAnlegen, topfBearbeiten, topfEntfernen } from "../lib/daten/toepfe"
 import { MAX_TOLERANZ, prozentPruefen, summePruefen, zeigeQuote } from "../lib/zielquoten";
 import { ausfuehren, type Erzeugen, Fuss, Pfeile, useAbschicken } from "../komponenten/Bedienung";
 import { Erklaerung } from "../komponenten/Erklaerung";
+import { Fehlermeldung } from "../komponenten/FehlerMelden";
 
 interface Daten {
   toepfe: Topf[];
@@ -58,7 +59,7 @@ export function Zielquoten() {
     }
   }
 
-  if (!daten) return fehler ? <Alert color="red">{fehler}</Alert> : null;
+  if (!daten) return fehler ? <Fehlermeldung>{fehler}</Fehlermeldung> : null;
 
   const pruefen = (feld: Feld, text: string) =>
     feld === "ziel_prozent" ? prozentPruefen(text, 100, "die Zielquote") : prozentPruefen(text, MAX_TOLERANZ, "den Spielraum");
@@ -90,9 +91,9 @@ export function Zielquoten() {
         haben soll. Das Rebalancing zeigt dir dann, ob deine Aufteilung noch passt.
       </Text>
       {fehler && (
-        <Alert color="red" withCloseButton onClose={() => setFehler(null)}>
+        <Fehlermeldung withCloseButton onClose={() => setFehler(null)}>
           {fehler}
-        </Alert>
+        </Fehlermeldung>
       )}
 
       {daten.toepfe.length > 0 && (

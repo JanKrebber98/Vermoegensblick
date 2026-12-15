@@ -4,6 +4,7 @@ import { db, fehlertext, type Status } from "./lib/db";
 import { Einrichten } from "./screens/Einrichten";
 import { Anmelden } from "./screens/Anmelden";
 import { Hauptfenster } from "./screens/Hauptfenster";
+import { Fehlermeldung } from "./komponenten/FehlerMelden";
 
 function Problem({ titel, text, ordner }: { titel: string; text: string; ordner: string }) {
   return (
@@ -34,7 +35,7 @@ export default function App() {
       .catch((e) => setFehler(fehlertext(e)));
   useEffect(() => { neuLaden(); }, []);
 
-  if (fehler) return <Alert color="red" m="xl">{fehler}</Alert>;
+  if (fehler) return <Fehlermeldung m="xl">{fehler}</Fehlermeldung>;
   if (!status) return <Center h="100%"><Loader /></Center>;
 
   switch (status.zustand) {

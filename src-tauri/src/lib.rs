@@ -1,6 +1,7 @@
 mod befehle;
 pub mod crypto;
 pub mod db;
+pub mod fehlerbericht;
 pub mod laufwerke;
 pub mod protokoll;
 
@@ -54,6 +55,8 @@ pub fn run() {
             befehle::usb_sichern,
             befehle::sperren,
             befehle::fehler_melden,
+            befehle::fehlerbericht_vorschau,
+            befehle::fehlerbericht_speichern,
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Starten von Vermögensblick");

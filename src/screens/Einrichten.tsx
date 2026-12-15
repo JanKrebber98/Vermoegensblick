@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
-import { Alert, Button, Code, Paper, PasswordInput, Stack, Text, Title } from "@mantine/core";
+import { Button, Code, Paper, PasswordInput, Stack, Text, Title } from "@mantine/core";
 import { db, fehlertext } from "../lib/db";
 import { CodeAnzeige } from "./CodeAnzeige";
+import { Fehlermeldung } from "../komponenten/FehlerMelden";
 
 /** Erster Start: Passwort festlegen, dann den Wiederherstellungscode zeigen und ausdrucken. */
 export function Einrichten({ datenOrdner, fertig }: { datenOrdner: string; fertig: () => void }) {
@@ -52,7 +53,7 @@ export function Einrichten({ datenOrdner, fertig }: { datenOrdner: string; ferti
           onChange={(e) => setWiederholung(e.currentTarget.value)}
           onKeyDown={(e) => e.key === "Enter" && !e.repeat && anlegen()}
         />
-        {fehler && <Alert color="red">{fehler}</Alert>}
+        {fehler && <Fehlermeldung>{fehler}</Fehlermeldung>}
         <Button size="lg" loading={laeuft} onClick={anlegen}>
           Passwort festlegen
         </Button>

@@ -40,6 +40,7 @@ import { euroZuCent } from "../lib/rechnen/dezimal";
 import { wertVonStand } from "../lib/rechnen/wert";
 import { FELDART_NAMEN } from "./Anlagearten";
 import { Erklaerung } from "../komponenten/Erklaerung";
+import { Fehlermeldung } from "../komponenten/FehlerMelden";
 
 type Schritt = "art" | "bank" | "name" | "menge" | "weg" | "felder";
 
@@ -200,7 +201,7 @@ export function NeueAnlage({ fertig }: { fertig: () => void }) {
     setSchrittNr(2);
   }
 
-  if (!daten) return meldung ? <Alert color="red">{meldung}</Alert> : null;
+  if (!daten) return meldung ? <Fehlermeldung>{meldung}</Fehlermeldung> : null;
 
   if (gespeichert) {
     return (
@@ -312,7 +313,7 @@ export function NeueAnlage({ fertig }: { fertig: () => void }) {
           <SchrittFelder felder={felder} werte={e.felder} setze={(felderNeu) => setze({ felder: felderNeu })} fehler={fehler} />
         )}
 
-        {meldung && <Alert color="red">{meldung}</Alert>}
+        {meldung && <Fehlermeldung>{meldung}</Fehlermeldung>}
 
         <Group justify="space-between">
           <Group>
@@ -364,7 +365,7 @@ function SchrittArt({ daten, gewaehlt, fehler, waehlen }: { daten: Stammdaten; g
           </SimpleGrid>
         </div>
       ))}
-      {fehler && <Alert color="red">{fehler}</Alert>}
+      {fehler && <Fehlermeldung>{fehler}</Fehlermeldung>}
     </Stack>
   );
 }
@@ -439,7 +440,7 @@ function SchrittBank(props: { daten: Stammdaten; gewaehlt: number | null; fehler
                 maw={360}
               />
             )}
-            {fehler && <Alert color="red">{fehler}</Alert>}
+            {fehler && <Fehlermeldung>{fehler}</Fehlermeldung>}
             <Group>
               <Button loading={laeuft} onClick={anlegen}>
                 Konto anlegen und wählen
@@ -453,7 +454,7 @@ function SchrittBank(props: { daten: Stammdaten; gewaehlt: number | null; fehler
           </Stack>
         </Paper>
       )}
-      {props.fehler && <Alert color="red">{props.fehler}</Alert>}
+      {props.fehler && <Fehlermeldung>{props.fehler}</Fehlermeldung>}
     </Stack>
   );
 }

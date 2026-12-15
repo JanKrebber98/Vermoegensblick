@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { Alert, Button, Checkbox, Code, Stack, Text, Title } from "@mantine/core";
+import { Button, Checkbox, Code, Stack, Text, Title } from "@mantine/core";
 import { CODE_BESTAETIGT, einstellungSchreiben } from "../lib/einstellungen";
 import { fehlertext } from "../lib/db";
+import { Fehlermeldung } from "../komponenten/FehlerMelden";
 
 /**
  * Zeigt einen frisch erzeugten Wiederherstellungscode zum Ausdrucken. Erst nach der
@@ -41,7 +42,7 @@ export function CodeAnzeige({ code, fertig }: { code: string; fertig: () => void
         checked={bestaetigt}
         onChange={(e) => setBestaetigt(e.currentTarget.checked)}
       />
-      {fehler && <Alert color="red">{fehler}</Alert>}
+      {fehler && <Fehlermeldung>{fehler}</Fehlermeldung>}
       <Button size="lg" disabled={!bestaetigt} onClick={weiter}>
         Weiter
       </Button>

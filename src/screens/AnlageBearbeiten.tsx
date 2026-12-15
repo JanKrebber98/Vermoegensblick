@@ -15,6 +15,7 @@ import { heuteIso } from "../lib/rechnen/eingabe";
 import { ausfuehren, type Erzeugen, Fuss, useAbschicken } from "../komponenten/Bedienung";
 import { Erklaerung } from "../komponenten/Erklaerung";
 import { SchrittFelder } from "./NeueAnlage";
+import { Fehlermeldung } from "../komponenten/FehlerMelden";
 
 interface Daten {
   position: Position;
@@ -68,7 +69,7 @@ export function AnlageBearbeiten({ positionId, zurueck }: { positionId: number; 
       </Button>
     </Group>
   );
-  if (!daten) return <Stack>{kopf}{fehler && <Alert color="red">{fehler}</Alert>}</Stack>;
+  if (!daten) return <Stack>{kopf}{fehler && <Fehlermeldung>{fehler}</Fehlermeldung>}</Stack>;
   if (daten.position.im_papierkorb) {
     return (
       <Stack>
@@ -87,9 +88,9 @@ export function AnlageBearbeiten({ positionId, zurueck }: { positionId: number; 
     <Stack>
       {kopf}
       {fehler && (
-        <Alert color="red" withCloseButton onClose={() => setFehler(null)}>
+        <Fehlermeldung withCloseButton onClose={() => setFehler(null)}>
           {fehler}
-        </Alert>
+        </Fehlermeldung>
       )}
 
       <Angaben daten={daten} setFehler={setFehler} />

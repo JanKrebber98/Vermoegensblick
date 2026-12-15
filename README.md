@@ -34,7 +34,8 @@ Jira-Board.
 - **Rebalancing:** Töpfe aus Klassen mit Zielquote (Start 60 % Wertpapiere / 40 % Fest- und
   Tagesgeld, Toleranz ±3 Prozentpunkte), Umschichtbeträge und Rechner „Ich lege Geld an – wohin?“.
 - **Bedienung:** einstellbare Schriftgröße, Fragezeichen mit Erklärungen, Fehlerprotokoll ohne
-  Beträge und Namen.
+  Beträge und Namen. Knopf „Fehler melden“ unter Einstellungen und in jeder roten Fehlermeldung:
+  legt einen Fehlerbericht als Textdatei an (siehe unten).
 
 ## Stand
 
@@ -43,7 +44,7 @@ Jira-Board.
 | 1 | Grundgerüst, verschlüsselte Datenbank, Passwort, Migrationen | fertig |
 | 2 | Anlagearten, Konten, Anlegen, Werte-Assistent, Buchungen, Rechenregeln | fertig, Test mit dem Nutzer offen |
 | 3 | Übersicht, Meine Anlagen, Verlauf, Zeitraum, Vergleich, Zinsen | fertig |
-| 4 | Rebalancing, USB-Sicherung, Wiederherstellen, Export, PDF-Bericht | Rebalancing, USB-Sicherung und Wiederherstellen fertig, Rest offen |
+| 4 | Rebalancing, USB-Sicherung, Wiederherstellen, Fehler melden, Export, PDF-Bericht | Rebalancing, USB-Sicherung, Wiederherstellen und Fehler melden fertig, Export und PDF-Bericht offen |
 | 5 | Feinschliff mit dem Nutzer, Hilfe in der App | offen |
 | 6 | Zusatzfunktionen | offen |
 
@@ -142,6 +143,27 @@ am selben Tag ersetzt) mit `schluessel.json` daneben.
 nimmt immer beide Dateien mit. Fehlt `schluessel.json` oder ist sie beschädigt, liest das
 Programm automatisch die Kopie aus `Sicherungen\`.
 
+## Fehlerberichte
+
+Die App spricht nie mit dem Internet. Fehler kommen so zum Entwickler:
+
+1. **In der App:** Knopf „Fehler melden“ (Einstellungen › Fehler melden oder in einer roten
+   Fehlermeldung). Der Nutzer schreibt einen Satz zu „Was ist passiert?“, sieht den ganzen Bericht
+   und speichert ihn. Die Datei `Fehlerbericht_JJJJ-MM-TT.txt` (am selben Tag `_2`, `_3` …) liegt
+   im Hauptordner des ersten eingesteckten USB-Sticks, sonst (oder wenn der Stick voll oder
+   schreibgeschützt ist) auf dem Desktop. Die App sagt, wo, und erklärt, wie die Datei zu Jan kommt
+   (E-Mail-Anhang oder Stick).
+2. **Inhalt:** Programm-, Windows- und Datenbankversion, die angezeigte Fehlermeldung, die
+   Beschreibung und die letzten 20 Einträge aus `Daten\fehlerprotokoll.txt`. Beschreibung und
+   Meldung laufen durch dieselbe Bereinigung wie das Protokoll: Zahlen werden `#`, Text in
+   Anführungszeichen `„…“`, Pfade `<Daten>`/`<Benutzer>`. Namen ohne Anführungszeichen im
+   freien Text erkennt das Programm nicht; deshalb bittet das Feld darum, keine zu schreiben, und
+   der Nutzer sieht den ganzen Bericht vor dem Speichern.
+3. **Beim Entwickler:** Aus jedem Bericht wird ein `Bug` in Jira (Projekt KAN) unter dem Epic der
+   betroffenen Phase, mit den Labels `fehlerbericht` und `phase-N`, bei Rückmeldung vom Nutzer
+   zusätzlich `nutzer-feedback`. Den Bericht als Anhang ans Ticket hängen, die Beschreibung in
+   den Ticket-Text übernehmen. Behoben wird auf einem Branch `fix/KAN-<nr>-<kurzname>`.
+
 Ein zweiter Doppelklick auf das Symbol öffnet kein zweites Programm, sondern holt das
 offene Fenster nach vorn.
 
@@ -156,6 +178,7 @@ Tauri 2 (Rust) hinten, React/TypeScript mit Mantine und Mantine Charts vorn.
 | `src-tauri/src/befehle.rs` | Tauri-Befehle, die die Oberfläche aufrufen kann |
 | `src-tauri/src/laufwerke.rs` | USB-Sticks finden (Windows-Schnittstelle direkt, ohne Plugin) |
 | `src-tauri/src/protokoll.rs` | Fehlerprotokoll, entfernt Zahlen, Namen und Pfade |
+| `src-tauri/src/fehlerbericht.rs` | Fehlerbericht für „Fehler melden“: Inhalt, Windows-Version, Desktop, Datei anlegen |
 | `src-tauri/migrations/` | SQL-Migrationen; nur hinten anhängen, nie ändern |
 | `src-tauri/examples/beispiel.rs` | erzeugt die Beispiel-Datenbank |
 | `src/lib/rechnen/` | Rechenkern: Wert, Einstand, Veränderung, Zinsen, Dezimalrechnung |
@@ -163,7 +186,7 @@ Tauri 2 (Rust) hinten, React/TypeScript mit Mantine und Mantine Charts vorn.
 | `src/lib/daten/` | Laden und Speichern; jede Änderung über `aenderungen.ts` (Rückgängig) |
 | `src/lib/db.ts` | Zugriff der Oberfläche auf die Befehle |
 | `src/screens/` | Fenster und Reiter (Übersicht, Meine Anlagen, Verlauf, Rebalancing, Einstellungen …) |
-| `src/komponenten/` | gemeinsame Bausteine (Bedienung, Erklärungen, Zeitraum, Fehlergrenze) |
+| `src/komponenten/` | gemeinsame Bausteine (Bedienung, Erklärungen, Zeitraum, Fehlergrenze, Fehler melden) |
 
 Regeln im Code:
 
