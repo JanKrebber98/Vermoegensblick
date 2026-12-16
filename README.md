@@ -19,7 +19,7 @@ Jira-Board.
   Wiederherstellungscode zum Ausdrucken, automatische Sperre. Die App hat keine Netzwerkrechte
   und keine Plugins außer „nur ein Fenster“.
 - **Sicherungen:** automatisch beim Start (älter als 20 Stunden), Aufbewahrung 30 Tage
-  + 12 Monate, eigene Sicherung vor jeder Datenbank-Migration. Knopf „Auf USB-Stick sichern“
+  (je Tag die erste und die letzte Sicherung) + 12 Monate, eigene Sicherung vor jeder Datenbank-Migration. Knopf „Auf USB-Stick sichern“
   (verschlüsselte Kopie mit `schluessel.json` im Ordner `Vermoegensblick-Sicherung` auf dem Stick),
   Hinweis auf der Übersicht, wenn die letzte USB-Sicherung mehr als 30 Tage her ist.
   Wiederherstellen aus einer Liste mit Datum und Gesamtvermögen; der jetzige Stand wird vorher gesichert.
