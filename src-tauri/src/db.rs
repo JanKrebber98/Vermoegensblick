@@ -337,8 +337,10 @@ pub fn sicherungen_auflisten(ordner: &Path) -> Result<Vec<Sicherung>, DbFehler> 
     Ok(liste)
 }
 
-/// Welche Sicherungen bleiben: die jeweils neueste der letzten 30 Tage und der
-/// letzten 12 Monate (Kalendertage bzw. -monate, an denen gesichert wurde).
+/// Welche Sicherungen bleiben: von den letzten 30 Tagen je die erste und die letzte, von den
+/// letzten 12 Monaten je die neueste (Kalendertage bzw. -monate, an denen gesichert wurde).
+/// Die erste des Tages ist der Stand vor allen Änderungen des Tages: Ohne sie verdrängt die
+/// Sicherung nach dem Assistenten den Stand davor (KAN-319).
 pub fn zu_loeschen(namen: &[String]) -> Vec<String> {
     let mut mit_zeit: Vec<(NaiveDateTime, &String)> =
         namen.iter().filter_map(|n| zeitpunkt_aus_name(n).map(|z| (z, n))).collect();
@@ -356,6 +358,14 @@ pub fn zu_loeschen(namen: &[String]) -> Vec<String> {
         let monat = zeit.format("%Y-%m").to_string();
         if !monate.contains(&monat) && monate.len() < BEHALTEN_MONATLICH {
             monate.push(monat);
+            behalten.insert(*name);
+        }
+    }
+    // Erste Sicherung jedes behaltenen Tages: von alt nach neu, je Tag die zuerst gefundene.
+    let mut erste_gesehen = std::collections::HashSet::new();
+    for (zeit, name) in mit_zeit.iter().rev() {
+        let tag = zeit.date();
+        if tage.contains(&tag) && erste_gesehen.insert(tag) {
             behalten.insert(*name);
         }
     }
@@ -783,10 +793,24 @@ mod tests {
         }
         let weg = zu_loeschen(&namen);
         let bleiben: Vec<_> = namen.iter().filter(|n| !weg.contains(n)).collect();
-        // Letzter Tag ist der 04.02.2026. Die 30 Tage decken Januar und Februar 2026 ab,
-        // die 12 Monate (März 2025 bis Februar 2026) bringen also 10 weitere.
-        assert_eq!(bleiben.len(), 30 + 10);
+        // Letzter Tag ist der 04.02.2026. Die 30 Tage behalten je die erste und die letzte (KAN-319)
+        // und decken Januar und Februar 2026 ab; die 12 Monate (März 2025 bis Februar 2026) bringen
+        // also 10 weitere, je die neueste des Monats.
+        assert_eq!(bleiben.len(), 30 * 2 + 10);
         // Die allerneueste bleibt immer.
         assert!(bleiben.contains(&namen.last().unwrap()));
+    }
+
+    #[test]
+    fn erste_sicherung_des_tages_bleibt_neben_der_letzten() {
+        // KAN-319: Start-Sicherung, dann Sicherung nach dem Assistenten und eine von Hand am selben Tag.
+        // Der Stand vor dem Assistenten muss wiederherstellbar bleiben.
+        let name = |h, m| format!("vermoegensblick_2026-12-16_{h:02}{m:02}00.db");
+        let gestern = "vermoegensblick_2026-12-15_090000.db".to_string();
+        let namen = vec![gestern.clone(), name(12, 5), name(12, 10), name(12, 17)];
+        let weg = zu_loeschen(&namen);
+        assert_eq!(weg, vec![name(12, 10)], "nur die mittlere Sicherung des Tages fällt weg");
+        // Nur eine Sicherung an einem Tag: sie ist erste und letzte zugleich und bleibt.
+        assert!(zu_loeschen(&[gestern]).is_empty());
     }
 }
