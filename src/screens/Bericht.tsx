@@ -192,15 +192,18 @@ export function BerichtInhalt({ b }: { b: BerichtWerte }) {
         )}
         <table className="bericht-gesamt">
           <tbody>
-            <tr>
-              <td>Vermögen</td>
-              <td className="zahl">{zeigeBetrag(blatt.gesamt.wertCent)}</td>
-            </tr>
+            {/* Ohne Schulden wären „Vermögen“ und „Gesamtvermögen“ gleich: dann nur die Summe (KAN-318) */}
             {blatt.schuldenCent !== 0 && (
-              <tr>
-                <td>Schulden</td>
-                <td className="zahl">{zeigeBetrag(-blatt.schuldenCent)}</td>
-              </tr>
+              <>
+                <tr>
+                  <td>Vermögen</td>
+                  <td className="zahl">{zeigeBetrag(blatt.gesamt.wertCent)}</td>
+                </tr>
+                <tr>
+                  <td>Schulden</td>
+                  <td className="zahl">{zeigeBetrag(-blatt.schuldenCent)}</td>
+                </tr>
+              </>
             )}
             <tr>
               <td>

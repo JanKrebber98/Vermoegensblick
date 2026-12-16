@@ -132,8 +132,13 @@ body,
   }
   /* Eine Klasse nicht auf zwei Seiten verteilen, wenn sie auf eine passt; Kopfzeilen wiederholen sich */
   .bericht .bericht-klasse,
-  .bericht tr {
+  .bericht tr,
+  .bericht .bericht-gesamt {
     break-inside: avoid;
+  }
+  /* Die Summe bleibt bei der letzten Klasse, statt allein auf eine neue Seite zu rutschen (KAN-318) */
+  .bericht .bericht-gesamt {
+    break-before: avoid;
   }
   .bericht h2,
   .bericht h3 {
